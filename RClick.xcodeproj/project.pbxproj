@@ -11,6 +11,7 @@
 		5C969FB92F8A494600D022F8 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 5C969FB22F8A494600D022F8 /* LICENSE */; };
 		5C969FBC2F8A494600D022F8 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 5C969FB22F8A494600D022F8 /* LICENSE */; };
 		5C969FBF2F8A494600D022F8 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 5C969FB22F8A494600D022F8 /* LICENSE */; };
+		E7A100032F83D65900FE687C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = E7A100022F83D65900FE687C /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -80,6 +81,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
+				RClick.entitlements,
+				RClickDebug.entitlements,
 			);
 			target = 5C8A28D92F83D65900FE687C /* RClick */;
 		};
@@ -121,6 +124,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E7A100032F83D65900FE687C /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -204,6 +208,9 @@
 				5C8A29302F83D85000FE687C /* Shared */,
 			);
 			name = RClick;
+			packageProductDependencies = (
+				E7A100022F83D65900FE687C /* Sparkle */,
+			);
 			productName = RClick;
 			productReference = 5C8A28DA2F83D65900FE687C /* RClick.app */;
 			productType = "com.apple.product-type.application";
@@ -285,6 +292,9 @@
 			);
 			mainGroup = 5C8A28D12F83D65900FE687C;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				E7A100012F83D65900FE687C /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 5C8A28DB2F83D65900FE687C /* Products */;
 			projectDirPath = "";
@@ -720,6 +730,25 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		E7A100012F83D65900FE687C /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.10.1;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		E7A100022F83D65900FE687C /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E7A100012F83D65900FE687C /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 5C8A28D22F83D65900FE687C /* Project object */;
 }

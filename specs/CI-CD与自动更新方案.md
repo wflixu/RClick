@@ -12,263 +12,28 @@ RClick 决定放弃 App Store 发布，转为纯开源项目。需要两个关�
 
 ---
 
-## 1. CI/CD 方案
+## 现行 CI/CD
 
-### 1.1 PR 构建测试工作流
+### PR 构建与测试
 
-**文件**: `.github/workflows/pr-build.yml`
+[PR 工作流](../.github/workflows/pr-build.yml)在面向 `main` 或 `dev` 的 PR 上运行。用 `RClick` scheme 无签名构建 Debug 版，运行 `RClickTests`，并检查 Sparkle 框架、安装服务和 feed 配置。
 
-- **触发**: PR 到 `main` 或 `dev`
-- **策略**: `CODE_SIGNING_ALLOWED=NO`，对 fork PR 友好
-- **步骤**: Checkout → Select Xcode → Build (Debug) → Run Unit Tests (RClickTests)
+### GitHub 发布
 
-关键点：
-- RClick 是 `.xcodeproj` 项目，使用 `-project RClick.xcodeproj -scheme RClick`
-- 主 App 嵌入 FinderSyncExt 扩展，构建时自动包含
-- **仅跑单元测试，不跑 UI 测试**：UI 测试是空壳（只启动+截屏），且菜单栏 App 无法被 XCTest UI 测试有效覆盖
-- 单元测试虽也是空壳，但框架已搭好（Swift Testing），后续可添加模型层/协议层测试
-- 使用 `concurrency` 取消同一 PR 的旧构建
+[发布工作流](../.github/workflows/release.yml)由 `v*` tag 触发。从 tag 取版本号，用 UTC 时间生成构建号。PR 和发布构建均面向 Apple Silicon，最低版本为 macOS 15.6。
 
-**平台约束（PR 和 Release 一致）**：
-- `ARCHS=arm64` — 仅支持 Apple Silicon，**不支持 x86_64**
-- `MACOSX_DEPLOYMENT_TARGET=15.6` — 最低系统要求 macOS 15.6
+工作流构建、签名并公证应用和 DMG，将 DMG、应用 ZIP、ZIP 的 SHA-256 校验文件和签名的 `appcast.xml` 上传到草稿。资产齐全后公开为预发布版。未发布的草稿可以重试，发布步骤遇到已公开的 Release 时会停止。
 
-### 1.2 Tag 触发自动发布工作流
+### 签名与公证配置
 
-**文件**: `.github/workflows/release.yml`
-
-- **触发**: 推送 `v*` tag（如 `v2.0.2`）
-- **权限**: `contents: write`
-- **平台约束**: `ARCHS=arm64`，`MACOSX_DEPLOYMENT_TARGET=15.6`（与 PR 工作流一致）
-
-**产出两个包**（版本号从 tag 提取，如推送 `v2.0.2` 则版本为 `2.0.2`）：
-
-| 文件 | 命名 | 用途 |
-|------|------|------|
-| .app.zip | `RClick-v{version}.app.zip` | 自动更新器下载使用 |
-| .sha256 | `RClick-v{version}.app.zip.sha256` | 自动更新器校验完整性 |
-| .dmg | `RClick-v{version}.dmg` | 用户手动下载安装 |
-
-示例（tag `v2.0.2`）：
-- `RClick-v2.0.2.app.zip`
-- `RClick-v2.0.2.app.zip.sha256`
-- `RClick-v2.0.2.dmg`
-
-**完整流程（10步）**：
-
-| 步骤 | 说明 | 工具 |
-|------|------|------|
-| 0. 准备 | Checkout, 选 Xcode, 从 tag 提取版本号 | `actions/checkout@v4` |
-| 1. 导入证书 | 创建临时 keychain, 导入 Developer ID 证书 | `security import` |
-| 2. 构建 | xcodebuild Release, `CODE_SIGNING_ALLOWED=NO`, `ARCHS=arm64` | `xcodebuild` |
-| 3. 授权并分层签名 | 校验并嵌入主 App/扩展的 Developer ID profile，再签 Frameworks → Extension → Main App | `security cms` + `codesign` |
-| 4. 打包 ZIP | `ditto -c -k` 打包用于公证 | `ditto` |
-| 5. 公证 | `notarytool submit` 使用 App Store Connect API Key (p8) | `xcrun notarytool` |
-| 6. 装订票据 | `stapler staple` + `spctl --assess` 验证 | `xcrun stapler` |
-| 7. 创建 DMG | `create-dmg` 生成带拖拽安装界面的 DMG，签名+公证 | `create-dmg` |
-| 8. 创建 .app.zip | 给自动更新器用的 ZIP + `.sha256` | `ditto` + `shasum` |
-| 9. 创建 Release | 上传 **DMG** + **.app.zip** + **.sha256** | `softprops/action-gh-release@v2` |
-| 10. 失败清理 | 自动删除远程 tag | `git push origin --delete` |
-
-### 1.3 需要的 GitHub Secrets
-
-| Secret | 说明 |
-|--------|------|
-| `MACOS_CERT_P12` | Developer ID Application 证书的 base64 |
-| `MACOS_CERT_PASSWORD` | 证书导出密码 |
-| `MACOS_APP_PROVISIONING_PROFILE` | `cn.wflixu.RClick` 的 Developer ID provisioning profile（base64），须授权 `group.cn.wflixu.RClick` |
-| `MACOS_EXTENSION_PROVISIONING_PROFILE` | `cn.wflixu.RClick.FinderSyncExt` 的 Developer ID provisioning profile（base64），须授权同一 App Group |
+| GitHub Actions secret | 用途 |
+|---|---|
+| `MACOS_CERT_P12`、`MACOS_CERT_PASSWORD` | Developer ID Application 证书的 Base64 导出及其密码 |
+| `MACOS_APP_PROVISIONING_PROFILE`、`MACOS_EXTENSION_PROVISIONING_PROFILE` | 主应用与 Finder 扩展各自的 profile，使用 Base64 导出 |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
-| `NOTARY_KEY_ID` | App Store Connect API Key ID |
-| `NOTARY_ISSUER_ID` | API Key Issuer ID |
-| `NOTARY_PRIVATE_KEY` | .p8 私钥文件内容 |
+| `NOTARY_KEY_ID`、`NOTARY_ISSUER_ID`、`NOTARY_PRIVATE_KEY` | Apple 公证 API 的 Key ID、Issuer ID 和 `.p8` 私钥内容 |
+| `SPARKLE_PRIVATE_KEY` | 与 `RClick/Info.plist` 中 `SUPublicEDKey` 配对的签名私钥 |
 
-### 1.4 Entitlements 与签名策略
+主应用和 Finder 扩展的 profile 都须授权 `group.cn.wflixu.RClick`。
 
-**现有 Entitlements 文件**（项目已配置，xcodebuild 自动引用）：
-
-| 文件 | 对象 | 关键权限 |
-|------|------|---------|
-| `RClick/RClick.entitlements` | 主 App (Release) | app-groups, bookmarks, user-selected.read-write, **temporary-exception.apple-events**, **temporary-exception.files.home-relative-path.read-write(/)**；为兼容 Accessibility，主 App 不启用 App Sandbox |
-| `RClick/RClickDebug.entitlements` | 主 App (Debug) | app-groups, bookmarks, temporary-exception.files.home-relative-path.read-write(/) |
-| `FinderSyncExt/FinderSyncExt.entitlements` | 扩展 | app-groups, bookmarks, app-sandbox(通过 build setting) |
-
-`group.` 前缀的 App Group 在 macOS 上必须由每个进程自己的 provisioning profile 授权。主 App 和 FinderSync 扩展使用不同 Bundle ID，因此需要各自的 Developer ID profile；二者都必须包含 `group.cn.wflixu.RClick`。
-
-**Release 签名策略**：以项目 entitlements 为基础，签名前精确校验 profile 的 Bundle ID、App Group 和签名证书，再补入 `com.apple.application-identifier` 与 `com.apple.developer.team-identifier`。所有代码签名均使用导入证书的 identity hash，避免同名证书歧义。
-
-构建时 `CODE_SIGNING_ALLOWED=NO`，然后分层手动签名：
-1. **Frameworks**（如有）：`codesign --force --options runtime --timestamp --sign "$CERT_IDENTITY"`
-2. **FinderSyncExt.appex**：嵌入扩展 profile，使用补全身份声明后的 `FinderSyncExt.entitlements` 签名
-3. **RClick.app**：嵌入主 App profile，使用补全身份声明后的 `RClick.entitlements` + `--options runtime` 签名
-4. **验证**：检查两份 profile 存在、最终签名包含各自 application identifier 和 App Group，并执行 `codesign --verify --deep --strict`
-
-**公证注意事项**：`RClick.entitlements` 包含 `temporary-exception.files.home-relative-path.read-write` 设为 `/`（整个家目录），这是一个宽泛的临时例外。RClick 作为 Finder 右键扩展需要访问用户在 Finder 中选中的任意文件，功能上合理。公证时 Apple 可能会审查此项，若不通过则需要收紧权限范围。
-
-### 1.5 构建参数汇总
-
-所有 CI 构建（PR + Release）统一设置：
-
-| 参数 | 值 | 说明 |
-|------|-----|------|
-| `ARCHS` | `arm64` | 仅 Apple Silicon，**不包含 x86_64** |
-| `MACOSX_DEPLOYMENT_TARGET` | `15.6` | 最低 macOS 15.6 |
-| `-destination` | `generic/platform=macOS` | 通用 macOS 目标 |
-| `-scheme` | `RClick` | 主 scheme（自动包含 FinderSyncExt） |
-
----
-
-## 2. 自动更新改进方案
-
-### 2.1 自动更新原理
-
-**核心挑战**：一个正在运行的 .app 无法替换自己。
-
-**整体流程**：
-1. **检查更新**：向 GitHub API 查询最新 release 版本号，与本地版本做语义化比较
-2. **下载**：下载 `.app.zip` + `.sha256` 校验文件到临时目录
-3. **校验与解压**：CryptoKit 验证 SHA-256 → `ditto -x -k` 解压 → 移除 quarantine 隔离属性
-4. **分离脚本交换**：启动独立 bash 子进程，然后 RClick 自己退出 → 脚本等待进程退出 → 替换 .app → 启动新版本
-
-**关键——分离交换脚本（capcap 模式）**：
-
-```
-RClick 启动 bash 子进程，传入：
-  - 新 .app 路径（/tmp/rclick-update-xxx/RClick.app）
-  - 旧 .app 路径（/Applications/RClick.app）
-  - 当前进程 PID
-
-RClick 调用 NSApp.terminate() 退出
-       │
-       ▼
-   bash 脚本接管:
-   ├─ 等待 PID 进程退出（轮询 kill -0，最多15秒）
-   ├─ mv old.app → old.app.rclick-backup-<PID>
-   ├─ ditto new.app → old.app
-   ├─ 成功: 删备份, 删临时目录
-   ├─ 失败: 恢复备份
-   └─ open old.app 重新启动
-```
-
-### 2.2 当前状态 vs 改进目标
-
-文件：`RClick/Shared/Updater.swift` (495行), `RClick/Shared/UpdaterView.swift` (123行)
-
-| 问题 | 当前实现 | 改进后 |
-|------|---------|--------|
-| 状态管理 | 分散 @Published bool (`isChecking`, `isDownloading`, `availableUpdate`, `updateError`) | 单一 `UpdateState` 枚举状态机 |
-| 下载进度 | 无 | URLSessionDownloadDelegate 报告百分比 |
-| 解压工具 | `/usr/bin/unzip -o` | `/usr/bin/ditto -x -k`（更好保留元数据） |
-| SHA-256 | 无 | CryptoKit 校验，缺文件时安全降级 |
-| 备份回滚 | 无 | mv 备份，失败自动恢复 |
-| 隔离属性 | 无 | `xattr -dr com.apple.quarantine` |
-| 残留清理 | 无 | 每次更新前清理 `rclick-update-*` |
-| 安装方式 | NSOpenPanel 让用户选文件夹 | isWritableFile 检查 + 分离脚本 |
-| 进程交换 | 运行时直接复制（不可靠） | 分离 bash 脚本等待退出后交换 |
-| 安装阶段 | 无区分 | InstallPhase 枚举（verifying, unzipping, installing） |
-
-### 2.3 状态机设计
-
-```swift
-enum UpdateState: Equatable {
-    case idle
-    case checking
-    case upToDate
-    case available(version: String)
-    case downloading(version: String, fraction: Double)
-    case installing(version: String, phase: InstallPhase)
-    case failed
-    case installFailed(version: String)
-}
-
-enum InstallPhase: Equatable {
-    case verifying    // SHA-256 校验
-    case unzipping    // ditto 解压
-    case installing   // 交换脚本
-}
-```
-
-`UpdateManager` 用单一 `@Published var state: UpdateState` 替代多个分散的 bool。
-
-### 2.4 App Sandbox 适配
-
-RClick 启用了 App Sandbox，`Process()` 启动的子进程继承沙盒限制：
-- 分离脚本尽力而为（`try? task.run()`）
-- 沙盒下 `/Applications` 写入可能失败，回退到手动安装提示
-- 开发版本通过 `temporary-exception` 可获得写入权限
-
----
-
-## 3. 实施步骤
-
-### 阶段 1: CI/CD（无代码风险，优先）
-
-| # | 任务 | 产出 |
-|---|------|------|
-| 1.0 | **删除 UI 测试**：删除 `RClickUITests/` 目录，从 Xcode project 中移除 target 引用 | 清理无用代码 |
-| 1.1 | 创建 `.github/workflows/pr-build.yml` | PR 构建测试 |
-| 1.2 | 创建 `.github/workflows/release.yml` | Tag 自动发布 |
-| 1.3 | 配置 GitHub Secrets（6个） | 仓库设置 |
-| 1.4 | 测试 PR 工作流 | 验证通过 |
-| 1.5 | 推送测试 tag 验证 Release 流程 | 验证通过 |
-
-### 阶段 2: 自动更新器改进
-
-| # | 任务 | 文件 | 风险 |
-|---|------|------|------|
-| 2.1 | 添加 UpdateState / InstallPhase 枚举 | `Updater.swift` | 低 |
-| 2.2 | UpdateManager 迁移到状态机 | `Updater.swift` | 中 |
-| 2.3 | 实现 UpdateDownloader (URLSessionDownloadDelegate) | `Updater.swift` | 中 |
-| 2.4 | unzip → ditto 替换 | `Updater.swift` | 低 |
-| 2.5 | SHA-256 校验逻辑 | `Updater.swift` | 低 |
-| 2.6 | 备份/回滚机制 | `Updater.swift` | 中 |
-| 2.7 | quarantine 移除 + cleanStaleArtifacts | `Updater.swift` | 低 |
-| 2.8 | spawnSwapHelper 分离脚本 | `Updater.swift` | 高 |
-| 2.9 | UpdateView 状态机 UI 适配 | `UpdaterView.swift` | 中 |
-| 2.10 | AboutSettingsTabView 适配新 API | `AboutSettingsTabView.swift` | 低 |
-
-### 阶段 3: 集成测试
-
-- 本地构建 Release，验证完整更新流程
-- 模拟失败场景（下载中断、校验失败、权限不足）
-- 验证回滚机制
-- 端到端：旧版本 → 检查 → 下载 → 安装 → 重启 → 新版本
-
----
-
-## 4. 验证方案
-
-### CI/CD
-```bash
-# PR 工作流：创建测试 PR 到 dev，确认触发并通过
-# Release 工作流：推送测试 tag
-git tag v2.0.2-test && git push origin v2.0.2-test
-# 观察 Actions → 确认构建/签名/公证/Release 全流程
-# 清理：gh release delete v2.0.2-test --yes
-```
-
-### 自动更新器检查清单
-- [ ] 状态转换：idle → checking → available → downloading(0..1) → installing(verifying→unzipping→installing)
-- [ ] 下载进度 0%→100%，每 1% 更新
-- [ ] SHA-256 错误 → installFailed
-- [ ] 解压失败 → installFailed
-- [ ] 用户忽略版本 → 不再提示；强制检查 → 仍提示
-- [ ] 残留清理：多次更新后 temp 目录无累积
-- [ ] 回滚：交换脚本中断后旧 App 仍可用
-- [ ] 重启：新版本正常启动
-
----
-
-## 5. 涉及的关键文件
-
-| 文件 | 操作 | 说明 |
-|------|------|------|
-| `.github/workflows/pr-build.yml` | **新建** | PR 构建测试工作流 |
-| `.github/workflows/release.yml` | **新建** | Tag 自动发布工作流 |
-| `RClick/Shared/Updater.swift` | **修改** | 状态机、ditto、SHA-256、备份回滚、分离脚本 |
-| `RClick/Shared/UpdaterView.swift` | **修改** | 状态驱动 UI（下载进度、安装阶段） |
-| `RClick/Settings/AboutSettingsTabView.swift` | **小改** | 适配新 API |
-
-参考代码位置：
-- iMonet CI: `/Users/lixu/code/iMonet/.github/workflows/release.yml`
-- capcap 更新器: `/Users/lixu/repos/capcap-main/capcap/Utilities/UpdateChecker.swift` 和 `UpdateInstaller.swift`
+Sparkle 签名顺序、稳定更新源和首次升级验收见[应用更新与主实例交接](app-update-installation.md)。

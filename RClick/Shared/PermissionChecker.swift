@@ -23,6 +23,12 @@ private let logger = Logger(
 /// 提供辅助功能权限的检测
 public class PermissionChecker {
 
+    @MainActor
+    public static func openFinderExtensionSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!
+        NSWorkspace.shared.open(url)
+    }
+
     /// 打开辅助功能权限设置
     @MainActor
     public static func openAccessibilitySettings() {

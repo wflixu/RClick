@@ -17,8 +17,6 @@ struct AppsSettingsTabView: View {
     @State var showPresetSheet = false
     @State private var editingApp: OpenWithApp?
 
-    let messager = Messager.shared
-
     var body: some View {
         Form {
             Section {
@@ -99,7 +97,7 @@ struct AppsSettingsTabView: View {
                     }
                     .onMove { source, destination in
                         appState.moveApps(from: source, to: destination)
-                        messager.sendRunningNotification()
+                        notifyHostStillRunning()
                     }
                 }
                 .frame(minHeight: 180)
@@ -157,7 +155,7 @@ struct AppsSettingsTabView: View {
         if let index = appState.apps.firstIndex(where: { $0.id == appItem.id }) {
             appState.deleteApp(index: index)
         }
-        messager.sendRunningNotification()
+        notifyHostStillRunning()
     }
 }
 
