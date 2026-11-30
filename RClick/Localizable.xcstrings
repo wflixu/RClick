@@ -4,6 +4,64 @@
     "%lld" : {
 
     },
+    "Reload the RClick Finder extension" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a cargar la extensión de RClick para Finder"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechargez l’extension RClick pour le Finder"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RClick の Finder 拡張機能を再読み込みしてください"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新启用 RClick 的访达扩展"
+          }
+        }
+      }
+    },
+    "Finder is still using the previous version of the RClick extension. In System Settings, turn off the RClick extension and turn it back on. Then try the Finder action again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder sigue usando la versión anterior de la extensión de RClick. En Ajustes del Sistema, desactiva la extensión y vuelve a activarla. Después, repite la acción en Finder."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Finder utilise encore l’ancienne version de l’extension RClick. Dans Réglages Système, désactivez l’extension, puis réactivez-la. Réessayez ensuite l’action dans le Finder."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Finder は以前のバージョンの RClick 拡張機能を使用しています。「システム設定」で拡張機能をオフにしてから再びオンにし、Finder で操作をやり直してください。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "访达仍在使用旧版本的 RClick 扩展。请在「系统设置」中关闭 RClick 扩展，再重新开启，然后回到访达重试。"
+          }
+        }
+      }
+    },
     "Another copy of RClick is still running." : {
       "extractionState" : "manual",
       "localizations" : {

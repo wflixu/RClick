@@ -18,7 +18,7 @@ final class SingleInstanceGuard: ObservableObject {
         case failed(String)
     }
 
-    struct InstanceInfo: Equatable {
+    struct InstanceInfo: Codable, Equatable {
         let version: String
         let launchDate: Date
         let pid: pid_t
@@ -45,9 +45,11 @@ final class SingleInstanceGuard: ObservableObject {
     private let containerURL: URL?
     private let participatesInElection: Bool
     private let terminatesProcess: Bool
-    private let peers: () -> [Competitor]
+    private let peerProvider: (() -> [Competitor])?
+    private var candidateFile: URL?
     private var lockFD: Int32 = -1
     private var holdsLock = false
+    private var monitorTask: Task<Void, Never>?
 
     init(
         containerURL: URL? = nil,
@@ -71,7 +73,7 @@ final class SingleInstanceGuard: ObservableObject {
         self.containerURL = containerURL
         self.participatesInElection = participatesInElection ?? !Self.isRunningUnderXCTest
         self.terminatesProcess = terminatesProcess
-        self.peers = peers ?? { Self.livePeers(excluding: pid) }
+        self.peerProvider = peers
     }
 
     /// 版本高者留下；版本相同则后启动的留下；启动时间也相同则 PID 较小者留下。
@@ -94,9 +96,9 @@ final class SingleInstanceGuard: ObservableObject {
             return true
         }
         setPhase(.checking)
-        try openLockFile()
+        try openLockAndRegisterCandidate()
         while !Task.isCancelled {
-            let others = peers()
+            let others = competingInstances()
             if others.contains(where: { !Self.shouldKeepSelf(current: snapshot.info, other: $0.info) }) {
                 setPhase(.alreadyRunning)
                 if terminatesProcess {
@@ -126,7 +128,7 @@ final class SingleInstanceGuard: ObservableObject {
             setPhase(.active)
             return true
         }
-        if peers().contains(where: { !Self.shouldKeepSelf(current: snapshot.info, other: $0.info) }) {
+        if competingInstances().contains(where: { !Self.shouldKeepSelf(current: snapshot.info, other: $0.info) }) {
             setPhase(.alreadyRunning)
             if terminatesProcess {
                 NSApp.terminate(nil)
@@ -145,6 +147,7 @@ final class SingleInstanceGuard: ObservableObject {
         try HostIdentityStore.write(identity)
         didBecomeActive = true
         setPhase(.active)
+        startMonitoring()
         return true
     }
 
@@ -155,22 +158,55 @@ final class SingleInstanceGuard: ObservableObject {
     /// 进入让位状态并停止接受业务。不关闭锁文件。
     func beginTermination() {
         setPhase(.yielding)
+        if let candidateFile {
+            try? FileManager.default.removeItem(at: candidateFile)
+            self.candidateFile = nil
+        }
+    }
+
+    private func competingInstances() -> [Competitor] {
+        peerProvider?() ?? Self.livePeers(excluding: snapshot.info.pid, candidateDirectory: candidateFile?.deletingLastPathComponent())
     }
 
     func fail(_ message: String) {
         setPhase(.failed(message))
     }
 
+    private func startMonitoring() {
+        monitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self, self.phase == .active else { return }
+                let hasPreferredPeer = self.competingInstances().contains {
+                    !Self.shouldKeepSelf(current: self.snapshot.info, other: $0.info)
+                }
+                if hasPreferredPeer {
+                    self.beginTermination()
+                    if self.terminatesProcess {
+                        NSApp.terminate(nil)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
     private func setPhase(_ newPhase: Phase) {
         guard phase != newPhase else { return }
+        if phase == .active {
+            monitorTask?.cancel()
+            monitorTask = nil
+        }
         phase = newPhase
         onPhaseChange?(newPhase)
     }
 
-    private func openLockFile() throws {
+    private func openLockAndRegisterCandidate() throws {
         guard lockFD < 0 else { return }
         let directory = try resolvedContainerURL()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let candidates = directory.appendingPathComponent("instance-candidates", isDirectory: true)
+        try FileManager.default.createDirectory(at: candidates, withIntermediateDirectories: true)
         let path = directory.appendingPathComponent("main-instance.lock").path
         let fd = path.withCString { Darwin.open($0, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600)) }
         guard fd >= 0 else {
@@ -181,6 +217,17 @@ final class SingleInstanceGuard: ObservableObject {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(errno))])
         }
         lockFD = fd
+
+        // 沙盒可能读不到其他副本的 Info.plist。参与选优的副本各自登记启动时的版本号。
+        let file = candidates.appendingPathComponent("\(snapshot.info.pid).json")
+        do {
+            try JSONEncoder().encode(snapshot.info).write(to: file, options: .atomic)
+        } catch {
+            Darwin.close(fd)
+            lockFD = -1
+            throw error
+        }
+        candidateFile = file
     }
 
     private func resolvedContainerURL() throws -> URL {
@@ -195,18 +242,30 @@ final class SingleInstanceGuard: ObservableObject {
         return url
     }
 
-    private static func livePeers(excluding pid: pid_t) -> [Competitor] {
+    private static func livePeers(excluding pid: pid_t, candidateDirectory: URL?) -> [Competitor] {
         guard let bundleID = Bundle.main.bundleIdentifier else { return [] }
         return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             .filter { $0.processIdentifier != pid && !$0.isTerminated }
             .map { application in
                 let url = application.bundleURL
-                let version = url.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String } ?? "0"
+                let peerPID = application.processIdentifier
+                let launchDate = application.launchDate ?? .distantPast
+                let recordedVersion = candidateDirectory.flatMap { directory -> String? in
+                    let file = directory.appendingPathComponent("\(peerPID).json")
+                    guard let data = try? Data(contentsOf: file),
+                          let info = try? JSONDecoder().decode(InstanceInfo.self, from: data),
+                          info.pid == peerPID,
+                          info.launchDate == launchDate else { return nil }
+                    return info.version
+                }
+                let version = recordedVersion ?? url.flatMap {
+                    Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                } ?? "0"
                 return Competitor(
                     info: InstanceInfo(
                         version: version,
-                        launchDate: application.launchDate ?? .distantPast,
-                        pid: application.processIdentifier
+                        launchDate: launchDate,
+                        pid: peerPID
                     ),
                     bundlePath: url?.path ?? ""
                 )

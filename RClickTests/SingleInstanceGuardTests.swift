@@ -192,6 +192,35 @@ struct SingleInstanceGuardTests {
         #expect(guardObject.phase == .yielding)
     }
 
+    @Test func activeInstanceYieldsWhenANewerCopyAppears() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var peers: [SingleInstanceGuard.Competitor] = []
+        let guardObject = makeGuard(directory: directory, peers: { peers })
+        defer { guardObject.beginTermination() }
+
+        let acquired = try await guardObject.acquire()
+        try #require(acquired)
+        HostIdentityStore.setDirectoryOverrideForTesting(directory)
+        let activated: Bool
+        do {
+            defer { HostIdentityStore.setDirectoryOverrideForTesting(nil) }
+            activated = try guardObject.activate()
+        }
+        try #require(activated)
+
+        peers = [.init(
+            info: .init(version: "9999.0.0", launchDate: later, pid: 10),
+            bundlePath: "/Applications/Newer RClick.app"
+        )]
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while guardObject.phase == .active && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(guardObject.phase == .yielding)
+        #expect(!guardObject.acceptsRequests(for: guardObject.instanceID))
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)

@@ -77,6 +77,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var serviceTasks: [Task<Void, Never>] = []
     private var didStopServices = false
     private var didRegisterHandlers = false
+    private var finderExtensionReloadAlert: NSAlert?
 
     override init() {
         super.init()
@@ -89,10 +90,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         logger.info("applicationDidFinishLaunching called")
-        migrateLegacyLaunchAtLoginSetting()
         coordinator.onPhaseChange = { [weak self] phase in
             guard let self else { return }
             switch phase {
+            case .yielding:
+                self.stopPrimaryServices()
             case .waitingForExit, .failed:
                 self.logger.info("showing instance status for \(String(describing: phase), privacy: .public)")
                 NotificationCenter.default.post(name: .openSettingsRequested, object: nil)
@@ -122,6 +124,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard coordinator.phase == .acquired else { return }
             guard try coordinator.activate() else { return }
 
+            migrateLegacyLaunchAtLoginSetting()
             decideInitialWindow()
             publishRunningNotification()
             publishMenuConfiguration()
@@ -248,15 +251,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         messager.onExtensionMessage(.click) { [weak self] message in
             Task { @MainActor in
                 guard let self else { return }
-                guard let target = message.targetInstanceID,
-                      self.coordinator.acceptsRequests(for: target) else { return }
+                guard self.coordinator.acceptsRequests(for: message.targetInstanceID ?? self.coordinator.instanceID)
+                else { return }
                 guard let event: ClickEventPayload = self.messager.decodeSignedData(message.signedData) else {
                     self.logger.warning("Invalid click event data")
                     return
                 }
-                guard self.coordinator.acceptsRequests(for: target) else { return }
+                guard message.targetInstanceID != nil else {
+                    self.showFinderExtensionReloadAlert()
+                    return
+                }
                 self.messager.sendActionAck(requestID: message.requestID, from: self.coordinator.instanceID)
-                guard self.coordinator.acceptsRequests(for: target) else { return }
                 await self.handleClickEvent(event)
             }
         }
@@ -282,6 +287,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.publishMenuConfiguration()
             }
         }
+    }
+
+    private func showFinderExtensionReloadAlert() {
+        guard finderExtensionReloadAlert == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = AppLocalization.localized("Reload the RClick Finder extension")
+        alert.informativeText = AppLocalization.localized(
+            "Finder is still using the previous version of the RClick extension. In System Settings, turn off the RClick extension and turn it back on. Then try the Finder action again."
+        )
+        let settingsButton = alert.addButton(withTitle: AppLocalization.localized("Settings…"))
+        settingsButton.target = self
+        settingsButton.action = #selector(openFinderSettingsFromAlert)
+        let laterButton = alert.addButton(withTitle: AppLocalization.localized("Later"))
+        laterButton.target = self
+        laterButton.action = #selector(dismissFinderExtensionReloadAlert)
+        finderExtensionReloadAlert = alert
+        alert.layout()
+        NSApp.activate()
+        alert.window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func openFinderSettingsFromAlert() {
+        dismissFinderExtensionReloadAlert()
+        PermissionChecker.openFinderExtensionSettings()
+    }
+
+    @objc private func dismissFinderExtensionReloadAlert() {
+        finderExtensionReloadAlert?.window.orderOut(nil)
     }
 
     func publishRunningNotification(directories: [String] = []) {
