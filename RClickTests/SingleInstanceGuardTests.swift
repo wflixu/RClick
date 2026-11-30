@@ -152,11 +152,14 @@ struct SingleInstanceGuardTests {
 
     @Test func testHostDoesNotReplaceTheSavedHostIdentity() async throws {
         let directory = try makeTemporaryDirectory()
-        defer {
-            HostIdentityStore.setDirectoryOverrideForTesting(nil)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        HostIdentityStore.setDirectoryOverrideForTesting(directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let saved = HostIdentity(
+            instanceID: UUID(),
+            processID: 7,
+            launchDate: earlier,
+            bundleURL: directory.appendingPathComponent("RClick.app")
+        )
+        try HostIdentityStore.write(saved, in: directory)
         let guardObject = SingleInstanceGuard(
             containerURL: directory,
             participatesInElection: false,
@@ -166,23 +169,21 @@ struct SingleInstanceGuardTests {
         #expect(acquired)
         let activated = try guardObject.activate()
         #expect(activated)
-        let recorded = try HostIdentityStore.read()
-        #expect(recorded == nil)
+        let recorded = try HostIdentityStore.read(in: directory)
+        #expect(recorded == saved)
     }
 
     @Test func acceptsRequestsOnlyAfterActivation() async throws {
         let directory = try makeTemporaryDirectory()
-        defer {
-            HostIdentityStore.setDirectoryOverrideForTesting(nil)
-            try? FileManager.default.removeItem(at: directory)
-        }
-        HostIdentityStore.setDirectoryOverrideForTesting(directory)
+        defer { try? FileManager.default.removeItem(at: directory) }
         let guardObject = makeGuard(directory: directory, peers: { [] })
         let acquired = try await guardObject.acquire()
         #expect(acquired)
         #expect(!guardObject.acceptsRequests(for: guardObject.instanceID))
         let activated = try guardObject.activate()
         #expect(activated)
+        let recorded = try HostIdentityStore.read(in: directory)
+        #expect(recorded?.instanceID == guardObject.instanceID)
         #expect(guardObject.acceptsRequests(for: guardObject.instanceID))
         #expect(!guardObject.acceptsRequests(for: UUID()))
         guardObject.beginTermination()
@@ -199,12 +200,7 @@ struct SingleInstanceGuardTests {
 
         let acquired = try await guardObject.acquire()
         try #require(acquired)
-        HostIdentityStore.setDirectoryOverrideForTesting(directory)
-        let activated: Bool
-        do {
-            defer { HostIdentityStore.setDirectoryOverrideForTesting(nil) }
-            activated = try guardObject.activate()
-        }
+        let activated = try guardObject.activate()
         try #require(activated)
 
         peers = [.init(

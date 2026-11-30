@@ -71,6 +71,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let maxRunningMessageRetryCount: Int = 6
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
+        guard !Self.isRunningTests else { return }
         logger.info("applicationDidFinishLaunching called")
         coordinator.onPhaseChange = { [weak self] phase in
             guard let self else { return }
@@ -111,9 +112,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             publishRunningNotification()
             publishMenuConfiguration()
             startRunningMessageRetry()
-            if !Self.isRunningTests {
-                updateController.start()
-            }
+            updateController.start()
         } catch {
             logger.error("primary services failed: \(error.localizedDescription, privacy: .public)")
             coordinator.fail(error.localizedDescription)

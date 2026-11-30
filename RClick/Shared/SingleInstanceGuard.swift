@@ -142,7 +142,7 @@ final class SingleInstanceGuard: ObservableObject {
             launchDate: snapshot.info.launchDate,
             bundleURL: snapshot.bundleURL
         )
-        try HostIdentityStore.write(identity)
+        try HostIdentityStore.write(identity, in: resolvedContainerURL())
         didBecomeActive = true
         setPhase(.active)
         startMonitoring()

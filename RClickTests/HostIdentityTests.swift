@@ -3,7 +3,6 @@ import Testing
 
 @testable import RClick
 
-@Suite(.serialized)
 struct HostIdentityTests {
     @Test func roundTripsEveryField() throws {
         try withTemporaryStore { directory in
@@ -13,16 +12,16 @@ struct HostIdentityTests {
                 launchDate: Date(timeIntervalSince1970: 1_700_000_000),
                 bundleURL: URL(fileURLWithPath: "/Applications/RClick.app")
             )
-            try HostIdentityStore.write(identity)
-            let recorded = try HostIdentityStore.read()
+            try HostIdentityStore.write(identity, in: directory)
+            let recorded = try HostIdentityStore.read(in: directory)
             #expect(recorded == identity)
             #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("main-instance.lock").path) == false)
         }
     }
 
     @Test func missingRecordReadsAsNil() throws {
-        try withTemporaryStore { _ in
-            let recorded = try HostIdentityStore.read()
+        try withTemporaryStore { directory in
+            let recorded = try HostIdentityStore.read(in: directory)
             #expect(recorded == nil)
         }
     }
@@ -32,7 +31,7 @@ struct HostIdentityTests {
             let url = directory.appendingPathComponent("main-instance.json")
             try Data("not-json".utf8).write(to: url)
             #expect(throws: DecodingError.self) {
-                _ = try HostIdentityStore.read()
+                _ = try HostIdentityStore.read(in: directory)
             }
         }
     }
@@ -47,7 +46,7 @@ struct HostIdentityTests {
                 processID: 7,
                 launchDate: Date(timeIntervalSince1970: 10),
                 bundleURL: URL(fileURLWithPath: "/tmp/RClick.app")
-            ))
+            ), in: directory)
             let preserved = try Data(contentsOf: lockURL)
             #expect(preserved == original)
         }
@@ -56,11 +55,7 @@ struct HostIdentityTests {
     private func withTemporaryStore(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        HostIdentityStore.setDirectoryOverrideForTesting(directory)
-        defer {
-            HostIdentityStore.setDirectoryOverrideForTesting(nil)
-            try? FileManager.default.removeItem(at: directory)
-        }
+        defer { try? FileManager.default.removeItem(at: directory) }
         try body(directory)
     }
 }
