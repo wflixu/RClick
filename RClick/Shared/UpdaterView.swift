@@ -29,14 +29,13 @@ struct UpdateView: View {
     private var checkingView: some View {
         VStack(spacing: 15) {
             ProgressView()
-                .scaleEffect(1.5)
+                .controlSize(.large)
             Text(appLocalized: "Checking for updates...")
                 .font(.headline)
         }
     }
     
     private func updateAvailableView(_ release: GitHubRelease) -> some View {
-        // 更新可用视图实现保持不变...
         VStack(spacing: 15) {
             Image(systemName: "arrow.down.circle.fill")
                 .font(.system(size: 50))
@@ -50,23 +49,16 @@ struct UpdateView: View {
                 .font(.title3)
                 .foregroundColor(.secondary)
             
-            ScrollView {
-                Text(release.body)
-                    .font(.body)
-                    .padding(5)
+            HStack(spacing: 16) {
+                Link(destination: release.pageURL) {
+                    Text(appLocalized: "Release Notes")
+                }
+                manualUpdateButton.buttonStyle(.link)
             }
-            .frame(maxHeight: 150)
-            .background(Color.secondary.opacity(0.1))
-            .cornerRadius(8)
             
             HStack {
                 Button(AppLocalization.localized("Ignore This Version")) {
                     updateManager.ignoreCurrentUpdate()
-                    updateManager.dismissUpdateSheet()
-                }
-                
-                Button(AppLocalization.localized("Download Manually")) {
-                    updateManager.openReleasesPage()
                     updateManager.dismissUpdateSheet()
                 }
                 
@@ -114,10 +106,23 @@ struct UpdateView: View {
                 .font(.body)
                 .multilineTextAlignment(.center)
             
-            Button(AppLocalization.localized("OK")) {
-                updateManager.dismissUpdateSheet()
+            HStack {
+                manualUpdateButton
+                Button(AppLocalization.localized("OK")) {
+                    updateManager.dismissUpdateSheet()
+                }
+                Button(AppLocalization.localized("Try Again")) {
+                    Task { await updateManager.checkForUpdates(force: true) }
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.bordered)
+        }
+    }
+
+    private var manualUpdateButton: some View {
+        Button(updateManager.updateChannel.manualActionTitle) {
+            updateManager.openManualUpdatePage()
+            updateManager.dismissUpdateSheet()
         }
     }
 }

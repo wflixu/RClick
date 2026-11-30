@@ -11,41 +11,26 @@ import SwiftUI
 
 // MARK: - 数据模型
 
-struct GitHubRelease: Codable, Identifiable {
-    let id: Int
-    let tagName: String
-    let name: String
-    let body: String
-    let draft: Bool
-    let prerelease: Bool
-    let publishedAt: Date
-    let assets: [Asset]
-    let htmlUrl: String
-    
-    var version: String {
-        tagName.replacingOccurrences(of: "v", with: "")
-    }
-    
-    struct Asset: Codable {
-        let id: Int
-        let name: String
-        let browserDownloadUrl: String
-        let size: Int
-        let contentType: String?
-        
-        enum CodingKeys: String, CodingKey {
-            case id, name, size
-            case browserDownloadUrl = "browser_download_url"
-            case contentType = "content_type"
+struct GitHubRelease {
+    let version: String
+    let pageURL: URL
+    let packageURL: URL
+
+    init?(tag: String, repositoryURL: URL) {
+        let version = String(tag.dropFirst())
+        let components = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard tag.hasPrefix("v"), components.count == 3, components.allSatisfy({ component in
+            !component.isEmpty && component.allSatisfy { $0.isASCII && $0.isNumber }
+        }) else {
+            return nil
         }
-    }
-    
-    enum CodingKeys: String, CodingKey {
-        case id
-        case tagName = "tag_name"
-        case name, body, draft, prerelease, assets
-        case publishedAt = "published_at"
-        case htmlUrl = "html_url"
+
+        let releases = repositoryURL.appending(path: "releases")
+        self.version = version
+        self.pageURL = releases.appending(path: "tag").appending(path: tag)
+        // The release workflow publishes this ZIP for every stable version.
+        self.packageURL = releases.appending(path: "download").appending(path: tag)
+            .appending(path: "RClick-\(tag).app.zip")
     }
 }
 
@@ -106,39 +91,75 @@ enum UpdateCheckResult {
 }
 
 class GitHubReleaseChecker {
-    private let owner: String
-    private let repo: String
-    
-    init(owner: String, repo: String) {
-        self.owner = owner
-        self.repo = repo
+    let repositoryURL: URL
+    private let apiRepositoryURL: URL
+    private let session: URLSession
+
+    init(owner: String, repo: String, session: URLSession = .shared) {
+        repositoryURL = URL(string: "https://github.com")!.appending(path: owner).appending(path: repo)
+        apiRepositoryURL = URL(string: "https://api.github.com/repos")!.appending(path: owner).appending(path: repo)
+        self.session = session
     }
     
-    // 获取最新release
-    func fetchLatestRelease() async throws -> GitHubRelease {
-        let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
-        print(url)
-        var request = URLRequest(url: url)
-        request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
+    private func fetchLatestRelease() async throws -> GitHubRelease {
+        let url = repositoryURL.appending(path: "releases/latest")
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await session.data(for: request)
         
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+        guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
-        
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(GitHubRelease.self, from: data)
+        guard httpResponse.statusCode == 200 else {
+            throw ReleaseRequestError(response: httpResponse)
+        }
+
+        struct LatestRelease: Decodable {
+            let tagName: String
+
+            enum CodingKeys: String, CodingKey {
+                case tagName = "tag_name"
+            }
+        }
+        guard let latest = try? JSONDecoder().decode(LatestRelease.self, from: data),
+              let release = GitHubRelease(tag: latest.tagName, repositoryURL: repositoryURL) else {
+            throw URLError(.cannotParseResponse)
+        }
+        return release
+    }
+
+    private enum ReleaseRequestError: LocalizedError {
+        case rateLimited
+        case httpStatus(Int)
+
+        init(response: HTTPURLResponse) {
+            switch response.statusCode {
+            case 429:
+                self = .rateLimited
+            case 403 where response.value(forHTTPHeaderField: "Retry-After") != nil:
+                self = .rateLimited
+            default:
+                self = .httpStatus(response.statusCode)
+            }
+        }
+
+        var errorDescription: String? {
+            switch self {
+            case .rateLimited:
+                AppLocalization.localized("GitHub has limited update requests. Try again later.")
+            case .httpStatus(let status):
+                String(format: AppLocalization.localized("GitHub returned HTTP %lld."), status)
+            }
+        }
     }
 
     /// 拉仓库的星标数。走 `/repos/{owner}/{repo}`，和 release 是两个端点。
     func fetchStarCount() async throws -> Int {
-        let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)")!
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: apiRepositoryURL)
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
 
         guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
             throw URLError(.badServerResponse)
@@ -156,14 +177,9 @@ class GitHubReleaseChecker {
     // 「最新 release 是草稿或预发布」「确实已是最新」三种含义，而 `catch` 又把
     // 真实的网络错误吞成一句 `print`，上层只能一律当成「已是最新」——
     // 于是断网会被报成「已是最新」。三种情况分开，界面才可能说实话。
-    func checkForUpdate(currentVersion: String, includePrereleases: Bool = false) async -> UpdateCheckResult {
+    func checkForUpdate(currentVersion: String) async -> UpdateCheckResult {
         do {
             let latestRelease = try await fetchLatestRelease()
-
-            // 草稿版和预发布版不算可更新版本，但这是一次成功的检查
-            if latestRelease.draft || (!includePrereleases && latestRelease.prerelease) {
-                return .upToDate
-            }
 
             if Version.compare(currentVersion, latestRelease.version) == .orderedAscending {
                 return .updateAvailable(latestRelease)
@@ -198,9 +214,6 @@ class UpdateManager: ObservableObject {
     private let githubChecker: GitHubReleaseChecker
     private let preferences: UpdatePreferences
     private let currentVersion: String
-    /// 存下来只为拼仓库/Issues 地址，别处不再硬编码 URL。
-    private let owner: String
-    private let repo: String
 
     /// 是否来自 Mac App Store（通过 `Contents/_MASReceipt/receipt` 是否存在判断）。
     /// App Store 构建禁止自更新（MAS 审核要求），改为引导用户去 App Store 更新。
@@ -209,12 +222,33 @@ class UpdateManager: ObservableObject {
         return FileManager.default.fileExists(atPath: receiptPath)
     }
 
+    enum UpdateChannel {
+        case appStore
+        case github(URL)
+
+        var manualActionTitle: String {
+            switch self {
+            case .appStore: AppLocalization.localized("Open App Store")
+            case .github: AppLocalization.localized("Download Manually")
+            }
+        }
+
+        var manualUpdateURL: URL {
+            switch self {
+            case .appStore: URL(string: "macappstore://")!
+            case .github(let repository): repository.appending(path: "releases")
+            }
+        }
+    }
+
+    var updateChannel: UpdateChannel {
+        isAppStoreBuild ? .appStore : .github(githubChecker.repositoryURL)
+    }
+
     init(owner: String, repo: String, currentVersion: String) {
         self.githubChecker = GitHubReleaseChecker(owner: owner, repo: repo)
         self.preferences = UpdatePreferences()
         self.currentVersion = currentVersion
-        self.owner = owner
-        self.repo = repo
     }
 
     // MARK: - 星标数
@@ -263,7 +297,13 @@ class UpdateManager: ObservableObject {
       
     // 检查更新
     func checkForUpdates(force: Bool = false) async {
+        guard !isChecking, !isDownloading else { return }
+        guard !isAppStoreBuild else {
+            openManualUpdatePage()
+            return
+        }
         isChecking = true
+        availableUpdate = nil
         updateError = nil
         isUpToDate = false
         showUpdateSheet = true
@@ -307,19 +347,12 @@ class UpdateManager: ObservableObject {
             return
         }
         
-        // 查找 .app.zip 附件
-        guard let appZipAsset = release.assets.first(where: { $0.name.lowercased().hasSuffix(".app.zip") }) else {
-            updateError = AppLocalization.localized("No .app.zip application package was found.")
-            print("没有可用的更新")
-            return
-        }
-        
         isDownloading = true
         downloadProgress = 0
         
         do {
             // 1. 下载 ZIP 文件
-            let downloadedURL = try await downloadAsset(asset: appZipAsset)
+            let downloadedURL = try await downloadAsset(from: release.packageURL)
             
             // 2. 解压到临时目录
             let appURL = try await extractAppZip(zipURL: downloadedURL)
@@ -345,12 +378,12 @@ class UpdateManager: ObservableObject {
         isDownloading = false
     }
 
-    func downloadAsset(asset: GitHubRelease.Asset) async throws -> URL {
-        print("start downloadAsset:\(asset.browserDownloadUrl)")
+    private func downloadAsset(from assetURL: URL) async throws -> URL {
+        print("start downloadAsset:\(assetURL)")
         let tempDir = FileManager.default.temporaryDirectory
-        let downloadURL = tempDir.appendingPathComponent(asset.name)
+        let downloadURL = tempDir.appendingPathComponent(assetURL.lastPathComponent)
         
-        var request = URLRequest(url: URL(string: asset.browserDownloadUrl)!)
+        var request = URLRequest(url: assetURL)
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
         
         let downloadFailedMessage = AppLocalization.localized("Download failed")
@@ -539,7 +572,7 @@ class UpdateManager: ObservableObject {
         alert.addButton(withTitle: AppLocalization.localized("Open App Store"))
         alert.addButton(withTitle: AppLocalization.localized("Later"))
         if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(URL(string: "macappstore://")!)
+            openManualUpdatePage()
         }
     }
 
@@ -606,20 +639,19 @@ class UpdateManager: ObservableObject {
         }
     }
     
-    /// 统一的仓库地址拼接：owner/repo 来自 init，不在各处再硬编码一遍。
-    private func openGitHub(_ path: String = "") {
-        guard let url = URL(string: "https://github.com/\(owner)/\(repo)\(path)") else { return }
-        NSWorkspace.shared.open(url)
+    func openManualUpdatePage() {
+        NSWorkspace.shared.open(updateChannel.manualUpdateURL)
     }
 
-    // 打开GitHub发布页面
-    func openReleasesPage() { openGitHub("/releases") }
-
     /// 打开仓库主页（「关于」页的「加星」走这里）。
-    func openRepositoryPage() { openGitHub() }
+    func openRepositoryPage() {
+        NSWorkspace.shared.open(githubChecker.repositoryURL)
+    }
 
     /// 打开 Issues 列表（「关于」页的「反馈问题」走这里）。
-    func openIssuesPage() { openGitHub("/issues") }
+    func openIssuesPage() {
+        NSWorkspace.shared.open(githubChecker.repositoryURL.appending(path: "issues"))
+    }
     
     // MARK: - 错误类型
 

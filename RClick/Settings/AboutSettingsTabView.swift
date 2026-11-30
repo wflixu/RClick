@@ -88,6 +88,16 @@ struct AboutSettingsTabView: View {
     }
 
     private var updateStatus: UpdateStatus {
+        let channel = updateManager.updateChannel
+        if case .appStore = channel {
+            return UpdateStatus(
+                title: AppLocalization.localized("Update via Mac App Store"),
+                icon: "bag",
+                color: .secondary,
+                actionTitle: channel.manualActionTitle,
+                action: .check
+            )
+        }
         if updateManager.isChecking {
             return UpdateStatus(
                 title: AppLocalization.localized("Checking for updates..."),
@@ -113,8 +123,8 @@ struct AboutSettingsTabView: View {
                 title: AppLocalization.localized("Failed to Check for Updates"),
                 icon: "exclamationmark.triangle.fill",
                 color: .yellow,
-                actionTitle: AppLocalization.localized("Check for Updates"),
-                action: .check
+                actionTitle: AppLocalization.localized("View Details…"),
+                action: .details
             )
         }
         if updateManager.isUpToDate {
