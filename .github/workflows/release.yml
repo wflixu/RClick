@@ -42,6 +42,18 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Will release version: $VERSION"
 
+      - name: Check Sparkle signing configuration
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          : "${SPARKLE_PRIVATE_KEY:?Missing SPARKLE_PRIVATE_KEY secret}"
+          PUBLIC_KEY=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' RClick/Info.plist)
+          if ! KEY_BYTES=$(printf '%s' "$PUBLIC_KEY" | base64 --decode | wc -c) || [ "$KEY_BYTES" -ne 32 ]; then
+            echo "::error::Set SUPublicEDKey in RClick/Info.plist to the public key for SPARKLE_PRIVATE_KEY."
+            exit 1
+          fi
+
       # --- 1. 导入签名证书 ---
       - name: Import Developer ID Certificate
         env:
@@ -427,12 +439,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          PUBLIC_KEY=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP_PATH/Contents/Info.plist")
-          if [ -z "${SPARKLE_PRIVATE_KEY:-}" ] || [ "$PUBLIC_KEY" = "REPLACE_WITH_ED25519_PUBLIC_KEY" ]; then
-            echo "Sparkle Ed25519 key is not configured."
-            echo "Run generate_keys --account cn.wflixu.RClick once, write the public key from -p into RClick/Info.plist as SUPublicEDKey, and store the -x export in the SPARKLE_PRIVATE_KEY secret."
-            exit 1
-          fi
 
           SPARKLE_BIN="$PWD/build/SourcePackages/artifacts/sparkle/Sparkle/bin"
           if [ ! -x "$SPARKLE_BIN/generate_appcast" ]; then
@@ -455,6 +461,11 @@ jobs:
             --embed-release-notes \
             --link "https://github.com/wflixu/RClick/releases/tag/${GITHUB_REF_NAME}" \
             -o "$UPDATES_DIR/appcast.xml" "$UPDATES_DIR"
+
+          if [ "$(xmllint --xpath 'count(//enclosure[@*[local-name()="edSignature" and string-length(.) > 0]])' "$UPDATES_DIR/appcast.xml")" != 1 ]; then
+            echo "::error::The appcast does not contain a signed update. Check that SUPublicEDKey matches SPARKLE_PRIVATE_KEY."
+            exit 1
+          fi
 
           echo "UPDATES_DIR=$UPDATES_DIR" >> "$GITHUB_ENV"
           echo "RELEASE_NOTES_PATH=$RELEASE_NOTES_PATH" >> "$GITHUB_ENV"
@@ -482,8 +493,5 @@ jobs:
             gh release view "$TAG" --repo wflixu/RClick --json assets --jq ".assets[].name" | grep -Fx "$asset"
           done
 
-          RELEASE_ID=$(gh release view "$TAG" --repo wflixu/RClick --json id --jq .id)
-          gh api --method PATCH "repos/wflixu/RClick/releases/$RELEASE_ID" --input - <<EOF
-{"draft":false,"prerelease":true,"make_latest":"false"}
-EOF
+          gh release edit "$TAG" --repo wflixu/RClick --draft=false --prerelease=true --latest=false
           echo "Prerelease is public and is not Latest. After acceptance run: gh release edit \"$TAG\" --repo wflixu/RClick --prerelease=false --latest"
