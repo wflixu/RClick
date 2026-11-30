@@ -19,8 +19,6 @@ struct EditAppSheetView: View {
     @State private var opensNewInstance: Bool
     @State private var opensContainingDir: Bool?
 
-    let messager = Messager.shared
-
     init(app: OpenWithApp, appState: AppState) {
         self.app = app
         self.appState = appState
@@ -120,7 +118,7 @@ struct EditAppSheetView: View {
             opensNewInstance: opensNewInstance
         )
         appState.updateAppOpensContainingDir(id: app.id, value: opensContainingDir)
-        messager.sendRunningNotification()
+        notifyHostStillRunning()
     }
 
     private func parseEnvironmentVariables(_ text: String) -> [String: String] {

@@ -30,8 +30,6 @@ struct GeneralSettingsTabView: View {
     @State private var wrongFold = false
     @State private var showAlert = false
 
-    let messager = Messager.shared
-
     var body: some View {
         Form {
             // MARK: - 第一组：主要控制

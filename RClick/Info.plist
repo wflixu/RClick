@@ -8,6 +8,16 @@
 	  every external disk and mounted disk image instead of a drive icon.
 	  See specs/external-volumes-observation.md.
 	-->
+	<key>SUFeedURL</key>
+	<string>https://github.com/wflixu/RClick/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>REPLACE_WITH_ED25519_PUBLIC_KEY</string>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+	<key>SURequireSignedFeed</key>
+	<true/>
 	<key>CFBundleIcons</key>
 	<dict>
 		<key>CFBundlePrimaryIcon</key>

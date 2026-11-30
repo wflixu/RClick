@@ -61,8 +61,15 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         mainActivity.isActive()
     }
 
-    /// 待确认的点击事件 ack 计时器
-    private var pendingAckWorkItem: DispatchWorkItem?
+    /// 每个点击单独计时。完成一个请求不会取消其他请求。
+    private var pendingAckWorkItems: [UUID: DispatchWorkItem] = [:]
+    private var ackWaits = PendingAckWaits()
+
+    /// 最近一次被接受的宿主身份。退出通知不会清掉它，启动时仍用记录里的路径。
+    private var currentHostID: UUID?
+
+    /// 离线提示正在拉起宿主时忽略后续点击，避免重复 open。
+    private var isLaunchingHost = false
 
     // MARK: - Option 键状态
 
@@ -117,12 +124,15 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// 注册消息处理器
     private func setupMessageHandlers() {
         // 处理主程序发送的菜单配置
-        messager.onMainMessage(.menuConfig) { [weak self] data in
+        messager.onMainMessage(.menuConfig) { [weak self] message in
             guard let self = self else { return }
+            guard self.acceptsCurrentHost(message.instanceID) else { return }
             // 使用 decodeSignedData 解码签名数据
-            if let config = self.messager.decodeSignedData(data, as: MenuConfigPayload.self) {
+            if let config = self.messager.decodeSignedData(message.signedData, as: MenuConfigPayload.self) {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    guard self.acceptsCurrentHost(message.instanceID) else { return }
+                    self.currentHostID = message.instanceID
                     _ = self.mainActivity.receive()
                     self.handleMenuConfig(config)
                 }
@@ -132,27 +142,44 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         }
 
         // 处理主程序发送的 running 通知
-        messager.onMainMessage(.running) { [weak self] data in
+        messager.onMainMessage(.running) { [weak self] message in
             guard let self = self else { return }
-            if let payload = self.messager.decodeSignedData(data, as: RunningPayload.self) {
-                self.markMainActivity()
+            guard self.acceptsCurrentHost(message.instanceID) else { return }
+            if let payload = self.messager.decodeSignedData(message.signedData, as: RunningPayload.self) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    guard self.acceptsCurrentHost(message.instanceID) else { return }
+                    self.currentHostID = message.instanceID
+                    _ = self.mainActivity.receive()
+                }
                 logger.debug("Received running notification: \(payload.directories)")
-                // 可以根据 payload 更新监听目录
             }
         }
 
-        // 处理主程序发送的退出通知：立即置离线，消除"退出后 30s 假活"窗口
-        messager.onMainMessage(.quit) { [weak self] _ in
+        // 处理主程序发送的退出通知：只影响当前宿主，旧实例的迟到退出不改状态
+        messager.onMainMessage(.quit) { [weak self] message in
+            guard let self else { return }
+            guard self.acceptsCurrentHost(message.instanceID) else { return }
             logger.info("Received quit notification from main app")
-            self?.markMainOffline()
+            self.markMainOffline()
         }
 
-        // 点击事件确认：主程序已收到 click，取消 ack 超时提示
-        messager.onMainMessage(.actionAck) { [weak self] _ in
+        // 点击事件确认：只结束同一 requestID 的等待
+        messager.onMainMessage(.actionAck) { [weak self] message in
+            guard let requestID = message.requestID else { return }
             DispatchQueue.main.async {
-                self?.handleAck()
+                self?.handleAck(requestID: requestID, from: message.instanceID)
             }
         }
+    }
+
+    /// 只接受与最近一次宿主记录一致的主实例。记录还没写好时，任何 running / menuconfig / quit 都不生效。
+    private func acceptsCurrentHost(_ instanceID: UUID) -> Bool {
+        guard let recorded = try? HostIdentityStore.read() else { return false }
+        return HostMessageRouting.acceptsHostDirectedMessage(
+            messageInstanceID: instanceID,
+            recordedInstanceID: recorded.instanceID
+        )
     }
 
     // MARK: - 连接状态辅助
@@ -182,29 +209,46 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             }
             return
         }
-        messager.sendClickEvent(event)
-        awaitAck()
+        guard let targetInstanceID = currentHostID else {
+            Task { @MainActor in
+                self.showAlert(
+                    title: AppLocalization.localized("RClick is not running"),
+                    message: AppLocalization.localized("This action requires RClick to be running. Please launch RClick and try again.")
+                )
+            }
+            return
+        }
+        let requestID = UUID()
+        messager.sendClickEvent(event, requestID: requestID, targetInstanceID: targetInstanceID)
+        awaitAck(requestID)
     }
 
-    /// 启动 ack 等待：主程序收到 click 后回 actionAck，超时未收到则提示操作可能未执行
-    private func awaitAck() {
-        pendingAckWorkItem?.cancel()
+    /// 启动这一次点击的 ack 等待。其他点击的计时器保持不动。
+    private func awaitAck(_ requestID: UUID) {
+        ackWaits.start(requestID)
         let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            guard self.ackWaits.finish(requestID) else { return }
+            self.pendingAckWorkItems[requestID] = nil
             Task { @MainActor in
-                self?.showAlert(
+                self.showAlert(
                     title: AppLocalization.localized("RClick did not respond"),
                     message: AppLocalization.localized("The operation may not have been executed. Please check that RClick is running.")
                 )
             }
         }
-        pendingAckWorkItem = work
+        pendingAckWorkItems[requestID] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
     }
 
-    /// 收到 ack，取消超时提示
-    private func handleAck() {
-        pendingAckWorkItem?.cancel()
-        pendingAckWorkItem = nil
+    /// 收到 ack，只取消同一请求的超时提示。旧宿主或别的请求都不影响这一次。
+    private func handleAck(requestID: UUID, from instanceID: UUID) {
+        guard HostMessageRouting.acceptsHostDirectedMessage(
+            messageInstanceID: instanceID,
+            recordedInstanceID: currentHostID
+        ) else { return }
+        guard ackWaits.finish(requestID) else { return }
+        pendingAckWorkItems.removeValue(forKey: requestID)?.cancel()
     }
 
     @MainActor private func showAlert(title: String, message: String) {
@@ -561,10 +605,32 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
     /// activates = false 不抢焦点。主程序对这种启动保持静默（不打开设置窗口），
     /// 识别信号见 HintClickLaunch。
     @objc private func handleLaunchHostClick(_ sender: NSMenuItem) {
-        let hostURL = Bundle.main.bundleURL
-            .deletingLastPathComponent()   // PlugIns/
-            .deletingLastPathComponent()   // Contents/
-            .deletingLastPathComponent()   // RClick.app
+        guard !isLaunchingHost else { return }
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: HostLaunchSelection.hostBundleID)
+            .compactMap { application -> HostLaunchSelection.RunningProcess? in
+                guard let bundleURL = application.bundleURL, let launchDate = application.launchDate else { return nil }
+                return HostLaunchSelection.RunningProcess(
+                    processID: application.processIdentifier,
+                    launchDate: launchDate,
+                    bundleURL: bundleURL
+                )
+            }
+        let recorded = try? HostIdentityStore.read()
+        guard let hostURL = HostLaunchSelection.launchURL(
+            recorded: recorded,
+            runningProcesses: running,
+            appexBundleURL: Bundle.main.bundleURL,
+            bundleIdentifierAt: { Bundle(url: $0)?.bundleIdentifier }
+        ) else {
+            Task { @MainActor in
+                self.showAlert(
+                    title: AppLocalization.localized("RClick is not running"),
+                    message: AppLocalization.localized("Please open RClick.")
+                )
+            }
+            return
+        }
+        isLaunchingHost = true
         let config = NSWorkspace.OpenConfiguration()
         config.activates = false
         // RC_QUIET_LAUNCH=1 只在「本次真的拉起新进程」时送达主程序；App 已在运行
@@ -573,6 +639,9 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         config.environment = ["RC_QUIET_LAUNCH": "1"]
         HintClickLaunch.mark()
         NSWorkspace.shared.openApplication(at: hostURL, configuration: config) { _, error in
+            DispatchQueue.main.async { [weak self] in
+                self?.isLaunchingHost = false
+            }
             if let error {
                 logger.warning("Launch host app failed: \(error.localizedDescription, privacy: .public)")
             }

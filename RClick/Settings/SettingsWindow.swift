@@ -5,26 +5,21 @@
 //  Created by 李旭 on 2024/9/25.
 //
 
+import SwiftData
 import SwiftUI
 
 struct SettingsWindow: Scene {
-    @ObservedObject var appState: AppState
-    
-    @EnvironmentObject var updateManager: UpdateManager
-    
+    @ObservedObject var coordinator: SingleInstanceGuard
+
     let onAppear: () -> Void
 
     var body: some Scene {
         Window(AppLocalization.localized("Settings"), id: Constants.settingsWindowID) {
-            SettingsView()
-                .environmentObject(appState)
+            StartupGate(coordinator: coordinator)
                 .onAppear {
                     onAppear()
                 }
                 .frame(minWidth: 700, minHeight: 480)
-                .sheet(isPresented: $updateManager.showUpdateSheet) {
-                    UpdateView(updateManager: updateManager)
-                }
         }
         .commandsRemoved()
         .windowResizability(.contentSize)
@@ -37,5 +32,38 @@ struct SettingsWindow: Scene {
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
     }
-    
+}
+
+/// 主实例尚未 active 时只显示状态。设置内容和数据库都留在 active 分支里。
+private struct StartupGate: View {
+    @ObservedObject var coordinator: SingleInstanceGuard
+
+    var body: some View {
+        if coordinator.phase == .active {
+            ActiveSettingsRoot()
+        } else {
+            InstanceStatusView(coordinator: coordinator)
+        }
+    }
+}
+
+private struct ActiveSettingsRoot: View {
+    @ObservedObject private var appState: AppState
+    private let updateController: UpdateController
+    private let aboutProject: AboutProjectModel
+
+    init() {
+        let delegate = NSApp.delegate as! AppDelegate
+        _appState = ObservedObject(wrappedValue: delegate.appState!)
+        updateController = delegate.updateController
+        aboutProject = delegate.aboutProject
+    }
+
+    var body: some View {
+        SettingsView()
+            .environmentObject(appState)
+            .environmentObject(updateController)
+            .environmentObject(aboutProject)
+            .modelContainer(SharedDataManager.sharedModelContainer)
+    }
 }

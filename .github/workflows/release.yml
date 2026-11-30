@@ -172,12 +172,14 @@ jobs:
         run: |
           set -euo pipefail
 
-          BUILD_NUMBER="$(date +%Y%m%d%H%M)"
+          BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
           xcodebuild build \
             -project "$PROJECT" \
             -scheme "$SCHEME" \
             -configuration Release \
             -derivedDataPath build \
+            -clonedSourcePackagesDirPath build/SourcePackages \
             -destination "generic/platform=macOS" \
             ARCHS=arm64 \
             MACOSX_DEPLOYMENT_TARGET=15.6 \
@@ -197,6 +199,16 @@ jobs:
 
           echo "Main app architecture:"
           lipo -info "$APP_PATH/Contents/MacOS/${APP_NAME}" || true
+
+          EXT_PATH="$APP_PATH/Contents/PlugIns/${EXTENSION_NAME}.appex"
+          APP_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Contents/Info.plist")
+          EXT_BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$EXT_PATH/Contents/Info.plist")
+          APP_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")
+          EXT_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXT_PATH/Contents/Info.plist")
+          if [ "$APP_BUILD" != "$EXT_BUILD" ] || [ "$APP_VERSION" != "$EXT_VERSION" ] || [ "$APP_VERSION" != "$VERSION" ] || [ "$APP_BUILD" != "$BUILD_NUMBER" ]; then
+            echo "Version mismatch: app ${APP_VERSION} (${APP_BUILD}), extension ${EXT_VERSION} (${EXT_BUILD}), expected ${VERSION} (${BUILD_NUMBER})"
+            exit 1
+          fi
 
       # --- 3. 分层代码签名 ---
       - name: Code Sign
@@ -224,14 +236,17 @@ jobs:
             -c "Add :com.apple.developer.team-identifier string $TEAM_ID" \
             "$EXTENSION_ENTITLEMENTS"
 
-          # 1) 签名所有 framework
-          if [ -d "$APP_PATH/Contents/Frameworks" ]; then
-            echo "Signing frameworks..."
-            find "$APP_PATH/Contents/Frameworks" -type f -perm +111 \
-              -exec codesign --force --options runtime \
-                --timestamp \
-                --sign "$CERT_IDENTITY" {} \;
-          fi
+          # Sparkle 嵌套组件由内向外签名。不用 --deep。
+          SPARKLE="$APP_PATH/Contents/Frameworks/Sparkle.framework"
+          SPARKLE_VERSION="$SPARKLE/Versions/B"
+          sign_item() {
+            codesign --force --options runtime --timestamp --sign "$CERT_IDENTITY" "$@"
+          }
+          sign_item "$SPARKLE_VERSION/XPCServices/Installer.xpc"
+          sign_item --preserve-metadata=entitlements "$SPARKLE_VERSION/XPCServices/Downloader.xpc"
+          sign_item "$SPARKLE_VERSION/Autoupdate"
+          sign_item "$SPARKLE_VERSION/Updater.app"
+          sign_item "$SPARKLE"
 
           # 2) 签名扩展 (FinderSyncExt.appex)
           echo "Signing FinderSync extension..."
@@ -404,24 +419,71 @@ jobs:
 
           ls -lh "$ZIP_NAME" "${ZIP_NAME}.sha256" "$DMG_NAME"
 
-      # --- 9. 创建 GitHub Release ---
-      - name: Create Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: |
-            ${{ env.ZIP_NAME }}
-            ${{ env.ZIP_NAME }}.sha256
-            ${{ env.DMG_NAME }}
-          generate_release_notes: true
-          prerelease: true
+      # --- 9. 签名 appcast。此步骤之后不再改动 ZIP。---
+      - name: Generate signed appcast
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # --- 10. 失败时删除 Tag ---
-      - name: Cleanup Tag on Failure
-        if: failure()
+          VERSION: ${{ steps.version.outputs.version }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Build failed, deleting tag: ${{ github.ref_name }}"
-          git push origin --delete "${{ github.ref_name }}" || true
+          set -euo pipefail
+          PUBLIC_KEY=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$APP_PATH/Contents/Info.plist")
+          if [ -z "${SPARKLE_PRIVATE_KEY:-}" ] || [ "$PUBLIC_KEY" = "REPLACE_WITH_ED25519_PUBLIC_KEY" ]; then
+            echo "Sparkle Ed25519 key is not configured."
+            echo "Run generate_keys --account cn.wflixu.RClick once, write the public key from -p into RClick/Info.plist as SUPublicEDKey, and store the -x export in the SPARKLE_PRIVATE_KEY secret."
+            exit 1
+          fi
+
+          SPARKLE_BIN="$PWD/build/SourcePackages/artifacts/sparkle/Sparkle/bin"
+          if [ ! -x "$SPARKLE_BIN/generate_appcast" ]; then
+            echo "Locked Sparkle 2.10.1 generate_appcast was not found at $SPARKLE_BIN"
+            exit 1
+          fi
+
+          UPDATES_DIR="$RUNNER_TEMP/rclick-updates"
+          mkdir -p "$UPDATES_DIR"
+          RELEASE_NOTES_PATH="$UPDATES_DIR/RClick-v${VERSION}.app.md"
+          gh api repos/wflixu/RClick/releases/generate-notes \
+            -f tag_name="${GITHUB_REF_NAME}" \
+            --jq .body > "$RELEASE_NOTES_PATH"
+          cp "$ZIP_NAME" "$UPDATES_DIR/$ZIP_NAME"
+
+          printf '%s\n' "$SPARKLE_PRIVATE_KEY" | "$SPARKLE_BIN/generate_appcast" \
+            --ed-key-file - \
+            --download-url-prefix "https://github.com/wflixu/RClick/releases/download/${GITHUB_REF_NAME}/" \
+            --maximum-deltas 0 \
+            --embed-release-notes \
+            --link "https://github.com/wflixu/RClick/releases/tag/${GITHUB_REF_NAME}" \
+            -o "$UPDATES_DIR/appcast.xml" "$UPDATES_DIR"
+
+          echo "UPDATES_DIR=$UPDATES_DIR" >> "$GITHUB_ENV"
+          echo "RELEASE_NOTES_PATH=$RELEASE_NOTES_PATH" >> "$GITHUB_ENV"
+
+      # --- 10. 先上传草稿，四个资产都成功后再公开为 prerelease。不把它标成 Latest。---
+      - name: Create Release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" --repo wflixu/RClick >/dev/null 2>&1; then
+            gh release edit "$TAG" --repo wflixu/RClick --draft --notes-file "$RELEASE_NOTES_PATH"
+          else
+            gh release create "$TAG" --repo wflixu/RClick --draft --notes-file "$RELEASE_NOTES_PATH" --title "$TAG"
+          fi
+
+          gh release upload "$TAG" --repo wflixu/RClick --clobber \
+            "$ZIP_NAME" \
+            "${ZIP_NAME}.sha256" \
+            "$DMG_NAME" \
+            "$UPDATES_DIR/appcast.xml"
+
+          for asset in "$ZIP_NAME" "${ZIP_NAME}.sha256" "$DMG_NAME" appcast.xml; do
+            gh release view "$TAG" --repo wflixu/RClick --json assets --jq ".assets[].name" | grep -Fx "$asset"
+          done
+
+          RELEASE_ID=$(gh release view "$TAG" --repo wflixu/RClick --json id --jq .id)
+          gh api --method PATCH "repos/wflixu/RClick/releases/$RELEASE_ID" --input - <<EOF
+{"draft":false,"prerelease":true,"make_latest":"false"}
+EOF
+          echo "Prerelease is public and is not Latest. After acceptance run: gh release edit \"$TAG\" --repo wflixu/RClick --prerelease=false --latest"
