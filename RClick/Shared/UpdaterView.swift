@@ -114,10 +114,16 @@ struct UpdateView: View {
                 .font(.body)
                 .multilineTextAlignment(.center)
             
-            Button(AppLocalization.localized("OK")) {
-                updateManager.dismissUpdateSheet()
+            HStack {
+                Button(AppLocalization.localized("Download Manually")) {
+                    updateManager.openReleasesPage()
+                    updateManager.dismissUpdateSheet()
+                }
+                Button(AppLocalization.localized("OK")) {
+                    updateManager.dismissUpdateSheet()
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.bordered)
         }
     }
 }

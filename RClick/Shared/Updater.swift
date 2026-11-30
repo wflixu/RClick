@@ -117,19 +117,39 @@ class GitHubReleaseChecker {
     // 获取最新release
     func fetchLatestRelease() async throws -> GitHubRelease {
         let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
-        print(url)
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github.v3+json", forHTTPHeaderField: "Accept")
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+        guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
+        }
+        let status = httpResponse.statusCode
+        if status == 429 || (status == 403 && httpResponse.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
+            throw ReleaseRequestError.rateLimited
+        }
+        guard status == 200 else {
+            throw ReleaseRequestError.httpStatus(status)
         }
         
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(GitHubRelease.self, from: data)
+    }
+
+    private enum ReleaseRequestError: LocalizedError {
+        case rateLimited
+        case httpStatus(Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .rateLimited:
+                AppLocalization.localized("GitHub has limited update requests. Try again later.")
+            case .httpStatus(let status):
+                String(format: AppLocalization.localized("GitHub returned HTTP %lld."), status)
+            }
+        }
     }
 
     /// 拉仓库的星标数。走 `/repos/{owner}/{repo}`，和 release 是两个端点。
@@ -263,7 +283,9 @@ class UpdateManager: ObservableObject {
       
     // 检查更新
     func checkForUpdates(force: Bool = false) async {
+        guard !isChecking, !isDownloading else { return }
         isChecking = true
+        availableUpdate = nil
         updateError = nil
         isUpToDate = false
         showUpdateSheet = true
