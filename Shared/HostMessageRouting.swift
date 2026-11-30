@@ -38,7 +38,7 @@ nonisolated enum HostLaunchSelection {
         let bundleURL: URL
     }
 
-    static let hostBundleID = "cn.wflixu.RClick"
+    static let hostBundleID = RClickIdentity.current.appBundleIdentifier
 
     static func launchURL(
         recorded: HostIdentity?,
