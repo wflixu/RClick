@@ -125,12 +125,8 @@ class GitHubReleaseChecker {
         guard let httpResponse = response as? HTTPURLResponse else {
             throw URLError(.badServerResponse)
         }
-        let status = httpResponse.statusCode
-        if status == 429 || (status == 403 && httpResponse.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
-            throw ReleaseRequestError.rateLimited
-        }
-        guard status == 200 else {
-            throw ReleaseRequestError.httpStatus(status)
+        guard httpResponse.statusCode == 200 else {
+            throw ReleaseRequestError(response: httpResponse, body: data)
         }
         
         let decoder = JSONDecoder()
@@ -138,9 +134,31 @@ class GitHubReleaseChecker {
         return try decoder.decode(GitHubRelease.self, from: data)
     }
 
-    private enum ReleaseRequestError: LocalizedError {
+    enum ReleaseRequestError: LocalizedError, Equatable {
         case rateLimited
         case httpStatus(Int)
+
+        init(response: HTTPURLResponse, body: Data) {
+            switch response.statusCode {
+            case 429:
+                self = .rateLimited
+            case 403 where response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"
+                || response.value(forHTTPHeaderField: "Retry-After") != nil:
+                self = .rateLimited
+            case 403:
+                let error = try? JSONDecoder().decode(ErrorBody.self, from: body)
+                let secondaryLimit = error?.message.range(
+                    of: "exceeded a secondary rate limit", options: .caseInsensitive
+                ) != nil
+                self = secondaryLimit ? .rateLimited : .httpStatus(403)
+            default:
+                self = .httpStatus(response.statusCode)
+            }
+        }
+
+        private struct ErrorBody: Decodable {
+            let message: String
+        }
 
         var errorDescription: String? {
             switch self {
@@ -218,9 +236,7 @@ class UpdateManager: ObservableObject {
     private let githubChecker: GitHubReleaseChecker
     private let preferences: UpdatePreferences
     private let currentVersion: String
-    /// 存下来只为拼仓库/Issues 地址，别处不再硬编码 URL。
-    private let owner: String
-    private let repo: String
+    private let repositoryURL: URL
 
     /// 是否来自 Mac App Store（通过 `Contents/_MASReceipt/receipt` 是否存在判断）。
     /// App Store 构建禁止自更新（MAS 审核要求），改为引导用户去 App Store 更新。
@@ -229,12 +245,34 @@ class UpdateManager: ObservableObject {
         return FileManager.default.fileExists(atPath: receiptPath)
     }
 
+    enum UpdateChannel {
+        case appStore
+        case github(URL)
+
+        var manualActionTitle: String {
+            switch self {
+            case .appStore: AppLocalization.localized("Open App Store")
+            case .github: AppLocalization.localized("Download Manually")
+            }
+        }
+
+        var manualUpdateURL: URL {
+            switch self {
+            case .appStore: URL(string: "macappstore://")!
+            case .github(let repository): repository.appending(path: "releases")
+            }
+        }
+    }
+
+    var updateChannel: UpdateChannel {
+        isAppStoreBuild ? .appStore : .github(repositoryURL)
+    }
+
     init(owner: String, repo: String, currentVersion: String) {
         self.githubChecker = GitHubReleaseChecker(owner: owner, repo: repo)
         self.preferences = UpdatePreferences()
         self.currentVersion = currentVersion
-        self.owner = owner
-        self.repo = repo
+        self.repositoryURL = URL(string: "https://github.com")!.appending(path: owner).appending(path: repo)
     }
 
     // MARK: - 星标数
@@ -284,6 +322,10 @@ class UpdateManager: ObservableObject {
     // 检查更新
     func checkForUpdates(force: Bool = false) async {
         guard !isChecking, !isDownloading else { return }
+        guard !isAppStoreBuild else {
+            openManualUpdatePage()
+            return
+        }
         isChecking = true
         availableUpdate = nil
         updateError = nil
@@ -561,7 +603,7 @@ class UpdateManager: ObservableObject {
         alert.addButton(withTitle: AppLocalization.localized("Open App Store"))
         alert.addButton(withTitle: AppLocalization.localized("Later"))
         if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(URL(string: "macappstore://")!)
+            openManualUpdatePage()
         }
     }
 
@@ -628,20 +670,19 @@ class UpdateManager: ObservableObject {
         }
     }
     
-    /// 统一的仓库地址拼接：owner/repo 来自 init，不在各处再硬编码一遍。
-    private func openGitHub(_ path: String = "") {
-        guard let url = URL(string: "https://github.com/\(owner)/\(repo)\(path)") else { return }
-        NSWorkspace.shared.open(url)
+    func openManualUpdatePage() {
+        NSWorkspace.shared.open(updateChannel.manualUpdateURL)
     }
 
-    // 打开GitHub发布页面
-    func openReleasesPage() { openGitHub("/releases") }
-
     /// 打开仓库主页（「关于」页的「加星」走这里）。
-    func openRepositoryPage() { openGitHub() }
+    func openRepositoryPage() {
+        NSWorkspace.shared.open(repositoryURL)
+    }
 
     /// 打开 Issues 列表（「关于」页的「反馈问题」走这里）。
-    func openIssuesPage() { openGitHub("/issues") }
+    func openIssuesPage() {
+        NSWorkspace.shared.open(repositoryURL.appending(path: "issues"))
+    }
     
     // MARK: - 错误类型
 

@@ -65,10 +65,7 @@ struct UpdateView: View {
                     updateManager.dismissUpdateSheet()
                 }
                 
-                Button(AppLocalization.localized("Download Manually")) {
-                    updateManager.openReleasesPage()
-                    updateManager.dismissUpdateSheet()
-                }
+                manualUpdateButton
                 
                 Button(AppLocalization.localized("Download and Install")) {
                     Task {
@@ -115,15 +112,22 @@ struct UpdateView: View {
                 .multilineTextAlignment(.center)
             
             HStack {
-                Button(AppLocalization.localized("Download Manually")) {
-                    updateManager.openReleasesPage()
-                    updateManager.dismissUpdateSheet()
-                }
+                manualUpdateButton
                 Button(AppLocalization.localized("OK")) {
                     updateManager.dismissUpdateSheet()
                 }
+                Button(AppLocalization.localized("Try Again")) {
+                    Task { await updateManager.checkForUpdates(force: true) }
+                }
                 .buttonStyle(.borderedProminent)
             }
+        }
+    }
+
+    private var manualUpdateButton: some View {
+        Button(updateManager.updateChannel.manualActionTitle) {
+            updateManager.openManualUpdatePage()
+            updateManager.dismissUpdateSheet()
         }
     }
 }
