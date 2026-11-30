@@ -57,7 +57,7 @@ playground.xcworkspace
 
 output/*
 Build/
-build/
+/build/
 DerivedData/
 
 # macOS
