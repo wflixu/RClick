@@ -1,0 +1,4 @@
+// Copy to Signing.local.xcconfig and use values from your Apple Developer team.
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+RCLICK_APP_BUNDLE_IDENTIFIER = com.example.RClickDev
+RCLICK_APP_GROUP_IDENTIFIER = group.com.example.RClickDev

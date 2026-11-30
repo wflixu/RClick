@@ -1,6 +1,41 @@
 {
   "sourceLanguage": "en",
   "strings": {
+  "Please open RClick.": {
+    "extractionState": "manual",
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Please open RClick."
+        }
+      },
+      "es": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Abre RClick."
+        }
+      },
+      "fr": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Ouvrez RClick."
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "RClick を開いてください。"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "请打开 RClick。"
+        }
+      }
+    }
+  },
     "%@ (skip confirmation)": {
       "extractionState": "manual",
       "localizations": {

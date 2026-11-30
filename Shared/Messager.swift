@@ -176,10 +176,28 @@ enum ItemType: String, Codable {
 
 // MARK: - 消息结构
 
+/// 主程序发给扩展的一封信。扩展用 instanceID 核对宿主，用 requestID 结束对应点击的等待。
+struct MainAppMessage {
+    let instanceID: UUID
+    let requestID: UUID?
+    let signedData: Data?
+}
+
+/// 扩展发给主程序的一封信。点击的 requestID 就是这封信的 id。
+struct ExtensionMessage {
+    let requestID: UUID
+    let targetInstanceID: UUID?
+    let signedData: Data?
+}
+
 /// 主程序发送给 Extension 的消息（带签名）
 struct MainToExtensionMessage: Codable {
     /// 消息 ID，用于追踪和去重
     let id: UUID
+    /// 发出这封消息的主实例
+    let instanceID: UUID
+    /// 点击确认回带扩展生成的请求 ID；其他消息为空
+    let requestID: UUID?
     /// 消息类型
     let action: MainToExtensionAction
     /// JSON 编码的签名载荷数据（SignedPayload）
@@ -188,9 +206,13 @@ struct MainToExtensionMessage: Codable {
     init<T: Codable>(
         id: UUID = UUID(),
         action: MainToExtensionAction,
+        instanceID: UUID,
+        requestID: UUID? = nil,
         data: T? = nil
     ) {
         self.id = id
+        self.instanceID = instanceID
+        self.requestID = requestID
         self.action = action
 
         // 对 payload 进行签名
@@ -209,20 +231,24 @@ struct MainToExtensionMessage: Codable {
 
 /// Extension 发送给主程序的消息（带签名）
 struct ExtensionToMainMessage: Codable {
-    /// 消息 ID，用于追踪和去重
+    /// 消息 ID。点击消息里它同时是 requestID。
     let id: UUID
     /// 消息类型
     let action: ExtensionToMainAction
+    /// 点击要交给的主实例。心跳和配置请求不指定目标。
+    let targetInstanceID: UUID?
     /// JSON 编码的签名载荷数据（SignedPayload）
     let signedData: Data?
 
     init<T: Codable>(
         id: UUID = UUID(),
         action: ExtensionToMainAction,
+        targetInstanceID: UUID? = nil,
         data: T? = nil
     ) {
         self.id = id
         self.action = action
+        self.targetInstanceID = targetInstanceID
 
         // 对 payload 进行签名
         if let data = data {
@@ -256,12 +282,12 @@ class Messager: @unchecked Sendable {
     // 写入：启动阶段主线程注册；读取：DistributedNotificationCenter 回调线程。
     // Swift 6 严格并发下用锁保护，避免数据竞争（原 nonisolated(unsafe) 无同步）。
     private let handlersLock = NSLock()
-    nonisolated(unsafe) private var mainToExtensionHandlers: [MainToExtensionAction: (Data?) -> Void] = [:]
-    nonisolated(unsafe) private var extensionToMainHandlers: [ExtensionToMainAction: (Data?) -> Void] = [:]
+    nonisolated(unsafe) private var mainToExtensionHandlers: [MainToExtensionAction: (MainAppMessage) -> Void] = [:]
+    nonisolated(unsafe) private var extensionToMainHandlers: [ExtensionToMainAction: (ExtensionMessage) -> Void] = [:]
 
     // 通知名称
-    static let mainToExtensionNotification = "RClick.MainToExtension"
-    static let extensionToMainNotification = "RClick.ExtensionToMain"
+    static let mainToExtensionNotification = "\(RClickIdentity.current.notificationPrefix).MainToExtension"
+    static let extensionToMainNotification = "\(RClickIdentity.current.notificationPrefix).ExtensionToMain"
 
     private let isExtension: Bool
 
@@ -292,15 +318,35 @@ class Messager: @unchecked Sendable {
     // MARK: - 发送消息（nonisolated，不访问 @MainActor 状态）
 
     /// 主程序发送消息给 Extension
-    func sendToExtension<T: Codable>(_ action: MainToExtensionAction, data: T? = nil) {
-        let message = MainToExtensionMessage(action: action, data: data)
+    func sendToExtension<T: Codable>(
+        _ action: MainToExtensionAction,
+        from instanceID: UUID,
+        requestID: UUID? = nil,
+        data: T? = nil
+    ) {
+        let message = MainToExtensionMessage(
+            action: action,
+            instanceID: instanceID,
+            requestID: requestID,
+            data: data
+        )
         sendMessage(message, via: Self.mainToExtensionNotification)
         logger.debug("Sent to extension: \(action.rawValue)")
     }
 
     /// Extension 发送消息给主程序
-    func sendToMain<T: Codable>(_ action: ExtensionToMainAction, data: T? = nil) {
-        let message = ExtensionToMainMessage(action: action, data: data)
+    func sendToMain<T: Codable>(
+        _ action: ExtensionToMainAction,
+        requestID: UUID = UUID(),
+        targetInstanceID: UUID? = nil,
+        data: T? = nil
+    ) {
+        let message = ExtensionToMainMessage(
+            id: requestID,
+            action: action,
+            targetInstanceID: targetInstanceID,
+            data: data
+        )
         sendMessage(message, via: Self.extensionToMainNotification)
         logger.debug("Sent to main: \(action.rawValue)")
     }
@@ -329,16 +375,23 @@ class Messager: @unchecked Sendable {
     // MARK: - 注册处理器
 
     /// Extension 注册主程序消息处理器
-    func onMainMessage(_ action: MainToExtensionAction, handler: @escaping (Data?) -> Void) {
+    func onMainMessage(_ action: MainToExtensionAction, handler: @escaping (MainAppMessage) -> Void) {
         handlersLock.lock()
         mainToExtensionHandlers[action] = handler
         handlersLock.unlock()
     }
 
     /// 主程序注册 Extension 消息处理器
-    func onExtensionMessage(_ action: ExtensionToMainAction, handler: @escaping (Data?) -> Void) {
+    func onExtensionMessage(_ action: ExtensionToMainAction, handler: @escaping (ExtensionMessage) -> Void) {
         handlersLock.lock()
         extensionToMainHandlers[action] = handler
+        handlersLock.unlock()
+    }
+
+    /// 清掉主应用注册的扩展消息处理器。已排队的回调在执行前仍要自己再核对身份。
+    func removeExtensionHandlers() {
+        handlersLock.lock()
+        extensionToMainHandlers.removeAll()
         handlersLock.unlock()
     }
 
@@ -360,7 +413,11 @@ class Messager: @unchecked Sendable {
             handlersLock.unlock()
 
             if let handler {
-                handler(message.signedData)
+                handler(MainAppMessage(
+                    instanceID: message.instanceID,
+                    requestID: message.requestID,
+                    signedData: message.signedData
+                ))
             } else {
                 logger.warning("No handler registered for action: \(message.action.rawValue)")
             }
@@ -385,7 +442,11 @@ class Messager: @unchecked Sendable {
             handlersLock.unlock()
 
             if let handler {
-                handler(message.signedData)
+                handler(ExtensionMessage(
+                    requestID: message.id,
+                    targetInstanceID: message.targetInstanceID,
+                    signedData: message.signedData
+                ))
             } else {
                 logger.warning("No handler registered for action: \(message.action.rawValue)")
             }
@@ -397,24 +458,24 @@ class Messager: @unchecked Sendable {
     // MARK: - 便捷方法
 
     /// 主程序发送菜单配置给 Extension
-    func sendMenuConfig(_ config: MenuConfigPayload) {
-        sendToExtension(.menuConfig, data: config)
+    func sendMenuConfig(_ config: MenuConfigPayload, from instanceID: UUID) {
+        sendToExtension(.menuConfig, from: instanceID, data: config)
     }
 
     /// 发送主程序启动通知
-    func sendRunningNotification(directories: [String] = []) {
+    func sendRunningNotification(from instanceID: UUID, directories: [String] = []) {
         let payload = RunningPayload(directories: directories)
-        sendToExtension(.running, data: payload)
+        sendToExtension(.running, from: instanceID, data: payload)
     }
 
     /// 发送主程序退出通知
-    func sendQuitNotification() {
-        sendToExtension(.quit, data: Optional<Int>.none)
+    func sendQuitNotification(from instanceID: UUID) {
+        sendToExtension(.quit, from: instanceID, data: Optional<Int>.none)
     }
 
-    /// 发送点击事件确认（主程序已收到 click，供扩展判断可通信性）
-    func sendActionAck() {
-        sendToExtension(.actionAck, data: Optional<Int>.none)
+    /// 发送点击事件确认。requestID 必须是扩展当初发出的那一次点击。
+    func sendActionAck(requestID: UUID, from instanceID: UUID) {
+        sendToExtension(.actionAck, from: instanceID, requestID: requestID, data: Optional<Int>.none)
     }
 
     /// Extension 发送心跳
@@ -427,18 +488,12 @@ class Messager: @unchecked Sendable {
         sendToMain(.requestConfig, data: Optional<Int>.none)
     }
 
-    /// Extension 发送点击事件
-    func sendClickEvent(_ event: ClickEventPayload) {
-        sendToMain(.click, data: event)
+    /// Extension 发送点击事件。requestID 由扩展生成，主程序原样放进 ack。
+    func sendClickEvent(_ event: ClickEventPayload, requestID: UUID, targetInstanceID: UUID) {
+        sendToMain(.click, requestID: requestID, targetInstanceID: targetInstanceID, data: event)
     }
 
     // MARK: - 解码辅助
-
-    /// 解码数据为指定类型
-    func decode<T: Codable>(_ data: Data?) -> T? {
-        guard let data = data else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
 
     /// 解码并验证签名的数据为指定类型
     func decodeSignedData<T: Codable>(_ signedData: Data?, as type: T.Type = T.self) -> T? {

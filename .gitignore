@@ -4,6 +4,7 @@
 
 ## User settings
 xcuserdata/
+/Config/Signing.local.xcconfig
 
 ## Obj-C/Swift specific
 *.hmap
@@ -57,6 +58,7 @@ playground.xcworkspace
 
 output/*
 Build/
+/build/
 DerivedData/
 
 # macOS

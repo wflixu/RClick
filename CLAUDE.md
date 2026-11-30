@@ -43,7 +43,7 @@ The main app and extension communicate via `DistributedNotificationCenter`:
 - **AppState**: `@MainActor ObservableObject` holding runtime state (in-memory config arrays, fold toggles, `BookmarkManager`)
 - **ConfigService**: SwiftData config load/save/reset (persistence separated from runtime state)
 - **RCRuntime**: in-process dependency container (`RClick/Runtime/`) holding AppState + ConfigService + MenuService + ActionService + PermissionService + Messager. **It is NOT a separate process / Helper.**
-- **BookmarkManager**: security-scoped bookmarks — the only folder-authorization mechanism (mandatory for the sandboxed App Store build)
+- **BookmarkManager**: security-scoped bookmarks for folder access from the sandboxed app
 - Data categories: Apps (external apps), Actions (context menu actions), NewFiles (file templates), CommonDirs (quick access folders), BookmarkEntity (authorized folder credentials)
 - Persistence: SwiftData with shared App Group container between app and extension
 - Location: [AppState.swift](RClick/AppState.swift) / [RClick/Runtime/](RClick/Runtime/)
@@ -107,7 +107,7 @@ When adding new message types:
 
 ### Security-Scoped Resource Access
 
-When working with files outside the sandbox container (required for the App Store build):
+When working with files outside the sandbox container:
 1. Check `PermissionService.hasAccess(to:)` (bookmark prefix match, covers subtree)
 2. If not authorized, `PermissionService.promptForPermission(for:)` shows `NSOpenPanel` (powerbox) → user grants once → bookmark cached
 3. See [BookmarkManager.swift](RClick/Shared/BookmarkManager.swift) (implementation) and [ActionService.swift](RClick/Runtime/ActionService.swift) (usage in delete/create/hide/open)
@@ -116,7 +116,7 @@ When working with files outside the sandbox container (required for the App Stor
 
 ### RClick Constitution Requirements
 - **MUST use Swift 6.2 syntax** - no older Swift patterns
-- **MUST use SwiftUI for all UI** - no AppKit UI components
+- **MUST use SwiftUI for RClick's own UI** - no AppKit UI components. The GitHub update flow uses Sparkle's standard update interface.
 - **AppKit usage limited to system integration only** (e.g., NSWorkspace, NSPasteboard, file operations)
 - **Target macOS 15 Sequoia and above only**
 
@@ -160,7 +160,8 @@ RClick/
 │   ├── Runtime/                  # In-process service layer (MenuService/ActionService/PermissionService/ConfigService/RCRuntime)
 │   ├── Model/                    # SwiftData entities
 │   ├── Settings/                 # Settings views (UI)
-│   ├── Shared/                   # Utilities (BookmarkManager, LaunchAtLogin, Updater, …)
+│   ├── Shared/                   # Utilities (BookmarkManager, LaunchAtLogin, SingleInstanceGuard, …)
+│   ├── Updates/                  # Sparkle update controller
 │   ├── Assets.xcassets/          # Images, templates, icons
 │   └── Resources/                # Localization files
 ├── FinderSyncExt/                # Finder extension target (thin: render + forward)

@@ -1,67 +1,39 @@
-# 应用更新与安装（#179）
+# 应用更新与主实例交接
 
-更新安装的职责边界：把新版本放到 `/Applications`、把旧副本清掉、保证同时只有一个
-RClick 进程在响应 Finder 扩展的点击。
+RClick 由 Sparkle 2.10.1 检查、下载、验证、安装和重启。关于页提供检查更新、项目链接和手工下载。
 
-## 症状
+固定 feed 是 `https://github.com/wflixu/RClick/releases/latest/download/appcast.xml`。每个正式版本上传 `RClick-v<版本>.app.zip`、对应的 `.sha256`、DMG 和签名的 `appcast.xml`。首个 Sparkle 版本仍使用原来的 ZIP 名称，已安装的用户可以手工安装它；之后的 GitHub 更新由 Sparkle 完成。
 
-更新完成后旧版本仍在，两个版本可以同时打开（#179 的截图里 2.3.3 和 2.3.0 各开着一个
-设置窗口）。
+主应用沿用 `RClick` scheme。`SPUStandardUpdaterController` 提供更新界面，构建时嵌入 Sparkle framework 及其服务。
 
-## 根因
+## 主实例
 
-| # | 位置 | 问题 |
-|---|---|---|
-| 1 | `Updater.swift` `installApplication` | `trashItem` + `copyItem` 包在 `do/catch` 里，`catch` 只打印不抛出；`downloadAndInstallUpdate` 随后照常弹出「Update Installed」 |
-| 2 | `Updater.swift` 授权判断 | 用 `isWritableFile(atPath:)` 判断能否写 `/Applications`。它只看 POSIX 权限，看不到沙盒拒绝，因此可能跳过 NSOpenPanel 授权，随后的写入被沙盒拒绝 |
-| 3 | `Updater.swift` 安装目标 | 目标固定为 `/Applications/<app>`，与正在运行的副本位置无关。从下载目录、DMG 或改名的副本启动时，更新只会新增一份，旧副本留在原地 |
-| 4 | 全局 | 没有单实例保护。两个副本都能启动，并且都注册 `DistributedNotificationCenter`，同一个右键点击会被两个进程各处理一次 |
-| 5 | `Updater.swift` `launchNewApplicationAndExit` | 无论新版本是否启动成功都 `NSApp.terminate` |
+Finder 文件操作只由一个已经就绪的主实例执行。
 
-```mermaid
-flowchart TB
-    A[旧版本运行中] --> B{安装位置 ==<br/>当前 bundle 位置?}
-    B -->|是| C[trash 旧包 → copy 新包]
-    B -->|否| D[copy 到 /Applications]
-    D --> E[旧副本原地保留]
-    C --> F{失败?}
-    F -->|是, 错误被吞| G[提示 Update Installed]
-    F -->|否| G
-    G --> H[Restart Later]
-    H --> I[旧进程继续运行]
-    E --> J[再打开 /Applications 副本]
-    I --> K[两个进程同时响应 Finder 点击]
-    J --> K
+1. 主实例在 App Group 的 `main-instance.lock` 上取得 `flock` 之后，才初始化数据库、注册消息处理器和启动 Sparkle。
+2. 选优顺序是版本、启动时间、PID。当前进程的这三项在启动时固定。自己落败就退出，即使已经拿到锁，也不等待对方。
+3. 拿到锁之后，如果还有没有锁的旧副本在运行，就显示它的路径并等待它真正退出。不会在超时后接管。
+4. 锁保持到进程结束。退出时不解锁、不删除锁文件。
+5. 主应用消息带 `instanceID`。Finder 扩展记录每次点击发送时的目标实例和 `requestID`，两者都匹配的 ack 才结束等待。实例交接后，原宿主仍可以确认自己收到的点击。退出和配置消息按最新宿主记录判断。
+6. 扩展优先拉起最近一次记录的宿主。记录失效时，才从当前 appex 上溯到 bundle ID 为 `cn.wflixu.RClick` 的宿主。
+
+## 发布
+
+签名顺序是 Installer.xpc、Downloader.xpc、Autoupdate、Updater.app、Sparkle.framework、FinderSyncExt.appex、RClick.app。Downloader 保留自己的 entitlements。签名不用 `--deep`。
+
+公证并 staple 主程序和 DMG 之后，才从最终主程序制作 ZIP。随后用同一次构建解析到的 Sparkle 2.10.1 `generate_appcast` 签名 feed。生成之后不再改包。
+
+正式发布前要确认所选构建号大于当前稳定版。验收通过后执行：
+
+```bash
+gh release edit "$TAG" --repo wflixu/RClick --prerelease=false --latest
 ```
 
-## 规则
-
-1. **失败必须可见**：安装链路上的错误一路抛出，界面只在真正成功后提示完成。
-2. **先暂存再换位**：新副本先复制成同目录下的隐藏暂存包，校验
-   `CFBundleShortVersionString` 等于 release 版本，再移走旧包、`moveItem` 换位。
-   任何一步失败都不会留下「/Applications 里没有 RClick」的空窗。
-3. **授权失败后重试一次**：第一次写入失败（沙盒拒绝）时弹出 NSOpenPanel 请求
-   `/Applications` 授权，然后重试。不再依赖 `isWritableFile` 做前置判断。
-4. **清理旧副本**：安装成功后，如果正在运行的 bundle 不在安装目标位置（下载目录、
-   DMG、改过名字的副本），把它移进废纸篓。沙盒不允许时只记录日志。
-5. **单实例（落败者自我退出）**：沙盒应用不能终止其他进程——`NSRunningApplication
-   .terminate()` / `forceTerminate()` 在 App Sandbox 里返回 `false`（Apple 文档明确
-   说明）。所以收敛由落败者自己完成：每个实例启动时枚举同 bundle id 的进程，版本
-   高者留下；版本相同时后启动的留下；启动时间相同按 PID 决胜。不该留下的实例直接
-   `NSApp.terminate`。另一个副本可能在启动之后才出现，因此每 2 秒复查一次。
-   检查必须在注册 DNC 处理器之前完成。
-6. **更新后立即重启，不提供「稍后重启」**：已经发布的旧版本没有自我让位的逻辑，
-   沙盒也不能替它退出。留一个「稍后重启」会让旧进程继续运行，之后打开新版本就
-   是两个实例同时响应 Finder 点击。旧进程自己退出是唯一可靠的收尾方式。
-7. **重启失败不退出**：新版本启动成功后才 `terminate`，失败时保留当前进程并提示
-   用户手动启动。
-8. **测试宿主跳过单实例收敛**：单元测试的宿主进程与 App 使用同一个 bundle id，
-   但它不是用户打开的副本。
+失败时保留 tag 和草稿，同一 tag 可以重试未公开的草稿。已公开的 Release 需要用新 tag 发布替代构建。发布前在 `RClick/Info.plist` 配置正式公钥，并在 GitHub Actions 配置对应的 `SPARKLE_PRIVATE_KEY`。
 
 ## 验证
 
-- `xcodebuild build` / `xcodebuild test` / `scripts/check-localization.py`
-- 单实例判定：`SingleInstanceGuardTests`（版本、启动时间、PID 三种决胜条件）
-- 版本比较：`VersionTests`
-- 手工验证：从 `/Applications` 更新后只保留一份；从 DMG 或下载目录运行时更新，
-  旧副本进入废纸篓；新实例启动后 2 秒内，旧实例自行退出，设置窗口只剩一个。
+- `xcodebuild build -scheme RClick`，检查 app 内 Sparkle framework 与安装服务
+- `xcodebuild test -scheme RClick`
+- `scripts/check-localization.py`
+- 身份记录、消息路由和实例选优由 `HostIdentityTests`、`HostMessageRoutingTests`、`SingleInstanceGuardTests` 覆盖
