@@ -29,7 +29,7 @@ struct UpdateView: View {
     private var checkingView: some View {
         VStack(spacing: 15) {
             ProgressView()
-                .scaleEffect(1.5)
+                .controlSize(.large)
             Text(appLocalized: "Checking for updates...")
                 .font(.headline)
         }
