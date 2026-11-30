@@ -174,18 +174,19 @@ final class SingleInstanceGuard: ObservableObject {
         monitorTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, let self, self.phase == .active else { return }
-                let hasPreferredPeer = self.competingInstances().contains {
-                    !Self.shouldKeepSelf(current: self.snapshot.info, other: $0.info)
-                }
-                if hasPreferredPeer {
-                    self.beginTermination()
-                    if self.terminatesProcess {
-                        NSApp.terminate(nil)
-                    }
-                    return
-                }
+                guard !Task.isCancelled, let self else { return }
+                self.checkForPreferredPeer()
             }
+        }
+    }
+
+    func checkForPreferredPeer() {
+        guard phase == .active, competingInstances().contains(where: {
+            !Self.shouldKeepSelf(current: snapshot.info, other: $0.info)
+        }) else { return }
+        beginTermination()
+        if terminatesProcess {
+            NSApp.terminate(nil)
         }
     }
 

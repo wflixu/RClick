@@ -203,14 +203,15 @@ struct SingleInstanceGuardTests {
         let activated = try guardObject.activate()
         try #require(activated)
 
+        guardObject.checkForPreferredPeer()
+        #expect(guardObject.phase == .active)
+        #expect(guardObject.acceptsRequests(for: guardObject.instanceID))
+
         peers = [.init(
             info: .init(version: "9999.0.0", launchDate: later, pid: 10),
             bundlePath: "/Applications/Newer RClick.app"
         )]
-        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-        while guardObject.phase == .active && ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        guardObject.checkForPreferredPeer()
         #expect(guardObject.phase == .yielding)
         #expect(!guardObject.acceptsRequests(for: guardObject.instanceID))
     }
