@@ -61,8 +61,6 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
         mainActivity.isActive()
     }
 
-    /// 每个点击单独计时。完成一个请求不会取消其他请求。
-    private var pendingAckWorkItems: [UUID: DispatchWorkItem] = [:]
     private var ackWaits = PendingAckWaits()
 
     /// 最近一次被接受的宿主身份。退出通知不会清掉它，启动时仍用记录里的路径。
@@ -158,17 +156,18 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
 
         // 处理主程序发送的退出通知：只影响当前宿主，旧实例的迟到退出不改状态
         messager.onMainMessage(.quit) { [weak self] message in
-            guard let self else { return }
-            guard self.acceptsCurrentHost(message.instanceID) else { return }
-            logger.info("Received quit notification from main app")
-            self.markMainOffline()
+            DispatchQueue.main.async {
+                guard let self, self.acceptsCurrentHost(message.instanceID) else { return }
+                logger.info("Received quit notification from main app")
+                self.mainActivity.disconnect()
+            }
         }
 
-        // 点击事件确认：只结束同一 requestID 的等待
+        // 点击事件确认：按请求发送时的宿主和 requestID 取消等待
         messager.onMainMessage(.actionAck) { [weak self] message in
             guard let requestID = message.requestID else { return }
             DispatchQueue.main.async {
-                self?.handleAck(requestID: requestID, from: message.instanceID)
+                self?.ackWaits.acknowledge(requestID, from: message.instanceID)
             }
         }
     }
@@ -184,32 +183,9 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
 
     // MARK: - 连接状态辅助
 
-    /// 记录主程序最近活动（统一到主线程，避免 DNC 回调线程写 / menu 主线程读竞争）
-    private func markMainActivity() {
-        DispatchQueue.main.async { [weak self] in
-            _ = self?.mainActivity.receive()
-        }
-    }
-
-    /// 标记主程序离线（收到 .quit 时立即生效）
-    private func markMainOffline() {
-        DispatchQueue.main.async { [weak self] in
-            self?.mainActivity.disconnect()
-        }
-    }
-
     /// 发送点击事件：离线先提示；在线则等待 ack，超时无响应再提示
     private func sendClickEvent(_ event: ClickEventPayload) {
-        guard isHostAppRunning else {
-            Task { @MainActor in
-                self.showAlert(
-                    title: AppLocalization.localized("RClick is not running"),
-                    message: AppLocalization.localized("This action requires RClick to be running. Please launch RClick and try again.")
-                )
-            }
-            return
-        }
-        guard let targetInstanceID = currentHostID else {
+        guard isHostAppRunning, let targetInstanceID = currentHostID else {
             Task { @MainActor in
                 self.showAlert(
                     title: AppLocalization.localized("RClick is not running"),
@@ -219,17 +195,14 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             return
         }
         let requestID = UUID()
+        startAckWait(requestID, targetInstanceID: targetInstanceID)
         messager.sendClickEvent(event, requestID: requestID, targetInstanceID: targetInstanceID)
-        awaitAck(requestID)
     }
 
     /// 启动这一次点击的 ack 等待。其他点击的计时器保持不动。
-    private func awaitAck(_ requestID: UUID) {
-        ackWaits.start(requestID)
+    private func startAckWait(_ requestID: UUID, targetInstanceID: UUID) {
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            guard self.ackWaits.finish(requestID) else { return }
-            self.pendingAckWorkItems[requestID] = nil
+            guard let self, self.ackWaits.expire(requestID) else { return }
             Task { @MainActor in
                 self.showAlert(
                     title: AppLocalization.localized("RClick did not respond"),
@@ -237,18 +210,8 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                 )
             }
         }
-        pendingAckWorkItems[requestID] = work
+        ackWaits.start(requestID, targetInstanceID: targetInstanceID, timeout: work)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: work)
-    }
-
-    /// 收到 ack，只取消同一请求的超时提示。旧宿主或别的请求都不影响这一次。
-    private func handleAck(requestID: UUID, from instanceID: UUID) {
-        guard HostMessageRouting.acceptsHostDirectedMessage(
-            messageInstanceID: instanceID,
-            recordedInstanceID: currentHostID
-        ) else { return }
-        guard ackWaits.finish(requestID) else { return }
-        pendingAckWorkItems.removeValue(forKey: requestID)?.cancel()
     }
 
     @MainActor private func showAlert(title: String, message: String) {

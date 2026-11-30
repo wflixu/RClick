@@ -1,31 +1,32 @@
 import Foundation
 
-/// 主应用与 Finder 扩展共用的宿主消息判定。扩展用它丢掉旧实例的迟到消息，主应用用它拒绝错误目标的点击。
+/// Finder 扩展用它丢掉旧实例迟到的状态消息。
 nonisolated enum HostMessageRouting {
     static func acceptsHostDirectedMessage(messageInstanceID: UUID, recordedInstanceID: UUID?) -> Bool {
         messageInstanceID == recordedInstanceID
     }
-
-    static func acceptsClick(targetInstanceID: UUID, activeInstanceID: UUID, isActive: Bool) -> Bool {
-        isActive && targetInstanceID == activeInstanceID
-    }
 }
 
-/// 每个点击单独等待自己的 ack。完成一个请求不会取消其他请求。
-nonisolated struct PendingAckWaits: Equatable {
-    private var requests: Set<UUID> = []
-
-    mutating func start(_ requestID: UUID) {
-        requests.insert(requestID)
+/// 每个点击等待发送时指定的宿主回复。宿主交接期间，旧请求仍由原宿主确认。
+nonisolated struct PendingAckWaits {
+    private struct Request {
+        let targetInstanceID: UUID
+        let timeout: DispatchWorkItem
     }
 
-    @discardableResult
-    mutating func finish(_ requestID: UUID) -> Bool {
-        requests.remove(requestID) != nil
+    private var requests: [UUID: Request] = [:]
+
+    mutating func start(_ requestID: UUID, targetInstanceID: UUID, timeout: DispatchWorkItem) {
+        requests[requestID] = Request(targetInstanceID: targetInstanceID, timeout: timeout)
     }
 
-    func isWaiting(_ requestID: UUID) -> Bool {
-        requests.contains(requestID)
+    mutating func acknowledge(_ requestID: UUID, from instanceID: UUID) {
+        guard requests[requestID]?.targetInstanceID == instanceID else { return }
+        requests.removeValue(forKey: requestID)?.timeout.cancel()
+    }
+
+    mutating func expire(_ requestID: UUID) -> Bool {
+        requests.removeValue(forKey: requestID) != nil
     }
 }
 

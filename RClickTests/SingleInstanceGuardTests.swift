@@ -3,9 +3,7 @@ import Testing
 
 @testable import RClick
 
-/// 更新检查和单实例收敛共用 `Version.compare`。两边规则一旦分叉，会出现
-/// 「更新器认为有新版本、实例守护认为旧副本更新」这种自相矛盾的行为，所以把
-/// 比较规则本身钉住。版本比较仍服务于实例选优。
+/// 主实例选优使用的版本号比较规则。
 struct VersionTests {
     @Test func comparesNumericSegments() {
         #expect(Version.compare("2.3.3", "2.3.2") == .orderedDescending)

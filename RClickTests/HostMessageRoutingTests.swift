@@ -22,38 +22,25 @@ struct HostMessageRoutingTests {
         ))
     }
 
-    @Test func clickForAnotherInstanceIsRejected() {
-        #expect(HostMessageRouting.acceptsClick(
-            targetInstanceID: current,
-            activeInstanceID: current,
-            isActive: true
-        ))
-        #expect(!HostMessageRouting.acceptsClick(
-            targetInstanceID: previous,
-            activeInstanceID: current,
-            isActive: true
-        ))
-        #expect(!HostMessageRouting.acceptsClick(
-            targetInstanceID: current,
-            activeInstanceID: current,
-            isActive: false
-        ))
-    }
-
-    @Test func acknowledgementsDoNotCancelOtherRequests() {
+    @Test func acknowledgementMatchesTheOriginalHostAfterHandoff() {
         var waits = PendingAckWaits()
         let first = UUID()
         let second = UUID()
-        waits.start(first)
-        waits.start(second)
-        let finishedFirst = waits.finish(first)
-        #expect(finishedFirst)
-        #expect(!waits.isWaiting(first))
-        #expect(waits.isWaiting(second))
-        let finishedFirstAgain = waits.finish(first)
-        #expect(!finishedFirstAgain)
-        let finishedSecond = waits.finish(second)
-        #expect(finishedSecond)
+        let firstTimeout = DispatchWorkItem {}
+        let secondTimeout = DispatchWorkItem {}
+        waits.start(first, targetInstanceID: previous, timeout: firstTimeout)
+        waits.start(second, targetInstanceID: current, timeout: secondTimeout)
+
+        waits.acknowledge(first, from: current)
+        #expect(!firstTimeout.isCancelled)
+        waits.acknowledge(first, from: previous)
+        #expect(firstTimeout.isCancelled)
+        #expect(!secondTimeout.isCancelled)
+
+        let firstExpired = waits.expire(first)
+        let secondExpired = waits.expire(second)
+        #expect(!firstExpired)
+        #expect(secondExpired)
     }
 
     @Test func launchPrefersTheRecordedRunningHost() {

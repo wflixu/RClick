@@ -477,8 +477,12 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" --repo wflixu/RClick >/dev/null 2>&1; then
-            gh release edit "$TAG" --repo wflixu/RClick --draft --notes-file "$RELEASE_NOTES_PATH"
+          if IS_DRAFT=$(gh release view "$TAG" --repo wflixu/RClick --json isDraft --jq .isDraft); then
+            if [ "$IS_DRAFT" != true ]; then
+              echo "::error::Release $TAG is already public. Use a new tag for a replacement build."
+              exit 1
+            fi
+            gh release edit "$TAG" --repo wflixu/RClick --notes-file "$RELEASE_NOTES_PATH"
           else
             gh release create "$TAG" --repo wflixu/RClick --draft --notes-file "$RELEASE_NOTES_PATH" --title "$TAG"
           fi

@@ -14,7 +14,7 @@ Finder 文件操作只由一个已经就绪的主实例执行。
 2. 选优顺序是版本、启动时间、PID。当前进程的这三项在启动时固定。自己落败就退出，即使已经拿到锁，也不等待对方。
 3. 拿到锁之后，如果还有没有锁的旧副本在运行，就显示它的路径并等待它真正退出。不会在超时后接管。
 4. 锁保持到进程结束。退出时不解锁、不删除锁文件。
-5. 主应用消息带 `instanceID`。Finder 点击带目标实例和独立的 `requestID`，ack 只结束同一次点击。旧实例迟到的退出或配置消息不会改掉当前宿主。
+5. 主应用消息带 `instanceID`。Finder 扩展记录每次点击发送时的目标实例和 `requestID`，两者都匹配的 ack 才结束等待。实例交接后，原宿主仍可以确认自己收到的点击。退出和配置消息按最新宿主记录判断。
 6. 扩展优先拉起最近一次记录的宿主。记录失效时，才从当前 appex 上溯到 bundle ID 为 `cn.wflixu.RClick` 的宿主。
 
 ## 发布
@@ -29,7 +29,7 @@ Finder 文件操作只由一个已经就绪的主实例执行。
 gh release edit "$TAG" --repo wflixu/RClick --prerelease=false --latest
 ```
 
-失败时保留 tag 和草稿。正式公钥还没写入 `RClick/Info.plist`、`SPARKLE_PRIVATE_KEY` 也还没配置时，发布步骤会停止并说明缺哪一项。
+失败时保留 tag 和草稿，同一 tag 可以重试未公开的草稿。已公开的 Release 需要用新 tag 发布替代构建。发布前在 `RClick/Info.plist` 配置正式公钥，并在 GitHub Actions 配置对应的 `SPARKLE_PRIVATE_KEY`。
 
 ## 验证
 

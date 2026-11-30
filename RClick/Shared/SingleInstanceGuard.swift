@@ -135,9 +135,7 @@ final class SingleInstanceGuard: ObservableObject {
             }
             return false
         }
-        if participatesInElection {
-            guard holdsLock else { return false }
-        }
+        guard holdsLock else { return false }
         let identity = HostIdentity(
             instanceID: snapshot.instanceID,
             processID: snapshot.info.pid,

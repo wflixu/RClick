@@ -495,12 +495,6 @@ class Messager: @unchecked Sendable {
 
     // MARK: - 解码辅助
 
-    /// 解码数据为指定类型
-    func decode<T: Codable>(_ data: Data?) -> T? {
-        guard let data = data else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
-
     /// 解码并验证签名的数据为指定类型
     func decodeSignedData<T: Codable>(_ signedData: Data?, as type: T.Type = T.self) -> T? {
         guard let signedData = signedData else { return nil }

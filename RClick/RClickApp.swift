@@ -5,12 +5,10 @@
 //  Created by 李旭 on 2024/4/4.
 //
 import AppKit
-import ApplicationServices
 import Foundation
 import SwiftUI
 import SwiftData
 
-import FinderSync
 import os.log
 
 extension NSNotification.Name {
@@ -23,14 +21,7 @@ extension NSNotification.Name {
 struct RClickApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
-    @Environment(\.scenePhase) private var scenePhase
-
     @AppStorage(Key.showMenuBarExtra, store: .group) private var showMenuBarExtra = true
-
-    @Environment(\.openWindow) var openWindow
-
-    @AppLog(category: "main")
-    private var logger
 
     var body: some Scene {
         SettingsWindow(appDelegate: appDelegate)
@@ -67,21 +58,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// 取得执行权并完成 bootstrap 之后才赋值。等待和失败界面不能读它。
     private(set) var appState: AppState?
     private var pluginActivity = PeerActivity()
-    var pluginRunning: Bool { pluginActivity.isActive() }
-    var heartBeatCount = 0
-
-    let messager = Messager.shared
-    var showMenuBarExtra = UserDefaults.group.bool(forKey: Key.showMenuBarExtra)
-    var settingsWindow: NSWindow!
+    private let messager = Messager.shared
 
     private var serviceTasks: [Task<Void, Never>] = []
     private var didStopServices = false
     private var didRegisterHandlers = false
     private var finderExtensionReloadAlert: NSAlert?
-
-    override init() {
-        super.init()
-    }
 
     // MARK: - 重连机制状态
 
@@ -364,7 +346,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             for retryCount in 0..<self.maxRunningMessageRetryCount {
                 try? await Task.sleep(for: .seconds(5))
                 guard !Task.isCancelled else { return }
-                guard !self.pluginRunning else { break }
+                guard !self.pluginActivity.isActive() else { break }
                 guard self.coordinator.acceptsRequests(for: self.coordinator.instanceID) else { return }
                 self.publishRunningNotification()
                 self.logger.debug("Sending running message retry \(retryCount + 1)/\(self.maxRunningMessageRetryCount)")
