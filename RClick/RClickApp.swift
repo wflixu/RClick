@@ -15,6 +15,7 @@ import os.log
 
 extension NSNotification.Name {
     static let menuConfigShouldUpdate = NSNotification.Name("RClick.menuConfigShouldUpdate")
+    static let hostStillRunningRequested = NSNotification.Name("RClick.hostStillRunningRequested")
     static let openSettingsRequested = NSNotification.Name("RClick.openSettingsRequested")
 }
 
@@ -32,7 +33,7 @@ struct RClickApp: App {
     private var logger
 
     var body: some Scene {
-        SettingsWindow(coordinator: appDelegate.coordinator, onAppear: {})
+        SettingsWindow(appDelegate: appDelegate)
             .defaultAppStorage(.group)
 
         // showMenuBarExtra 为 true 时显示菜单条。label 必须用自定义视图
@@ -51,8 +52,7 @@ struct RClickApp: App {
 
 @MainActor
 func notifyHostStillRunning() {
-    guard let delegate = NSApp.delegate as? AppDelegate else { return }
-    delegate.publishRunningNotification()
+    NotificationCenter.default.post(name: .hostStillRunningRequested, object: nil)
 }
 
 @MainActor
@@ -231,6 +231,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.publishMenuConfiguration()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .hostStillRunningRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.publishRunningNotification()
             }
         }
 

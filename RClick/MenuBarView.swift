@@ -67,7 +67,6 @@ struct MenuBarView: View {
 
     @MainActor
     private func actionQuit() {
-        (NSApp.delegate as? AppDelegate)?.stopPrimaryServices()
         NSApplication.shared.terminate(nil)
     }
 }
