@@ -5,16 +5,15 @@
 //  Created by 李旭 on 2024/4/4.
 //
 import AppKit
-import ApplicationServices
 import Foundation
 import SwiftUI
 import SwiftData
 
-import FinderSync
 import os.log
 
 extension NSNotification.Name {
     static let menuConfigShouldUpdate = NSNotification.Name("RClick.menuConfigShouldUpdate")
+    static let hostStillRunningRequested = NSNotification.Name("RClick.hostStillRunningRequested")
     static let openSettingsRequested = NSNotification.Name("RClick.openSettingsRequested")
 }
 
@@ -22,29 +21,11 @@ extension NSNotification.Name {
 struct RClickApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
-    @Environment(\.scenePhase) private var scenePhase
-
     @AppStorage(Key.showMenuBarExtra, store: .group) private var showMenuBarExtra = true
 
-    @Environment(\.openWindow) var openWindow
-
-    @AppLog(category: "main")
-    private var logger
-    let messager = Messager.shared
-
-    @StateObject var appState = AppState.shared
-
-    @StateObject private var updateManager = UpdateManager(
-        owner: "wflixu",
-        repo: "RClick",
-        currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
-    )
-
     var body: some Scene {
-        SettingsWindow(appState: appState, onAppear: {})
+        SettingsWindow(appDelegate: appDelegate)
             .defaultAppStorage(.group)
-            .environmentObject(updateManager)
-            .modelContainer(SharedDataManager.sharedModelContainer)
 
         // showMenuBarExtra 为 true 时显示菜单条。label 必须用自定义视图
         // （MenuBarExtraLabel）：openSettingsRequested 的订阅挂在那里，默认的
@@ -61,33 +42,28 @@ struct RClickApp: App {
 }
 
 @MainActor
+func notifyHostStillRunning() {
+    NotificationCenter.default.post(name: .hostStillRunningRequested, object: nil)
+}
+
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     @AppLog(category: "AppDelegate")
     private var logger
 
-    /// 惰性求值：`AppState.shared` 会一路构造到 `ModelContext(sharedModelContainer)`，
-    /// 所以必须等 `init` 里 `bootstrap()` 成功之后才碰它。写成默认值属性会在 init 体
-    /// 之前求值，正好把顺序反过来。
-    lazy var appState: AppState = .shared
+    let coordinator = SingleInstanceGuard()
+    let updateController = UpdateController()
+    let aboutProject = AboutProjectModel()
+
+    /// 取得执行权并完成 bootstrap 之后才赋值。等待和失败界面不能读它。
+    private(set) var appState: AppState?
     private var pluginActivity = PeerActivity()
-    var pluginRunning: Bool { pluginActivity.isActive() }
-    var heartBeatCount = 0
+    private let messager = Messager.shared
 
-    let messager = Messager.shared
-    var showMenuBarExtra = UserDefaults.group.bool(forKey: Key.showMenuBarExtra)
-    var settingsWindow: NSWindow!
-
-    override init() {
-        super.init()
-
-        // 先把共享库打开：失败就带着原因退出，而不是等到 AppState 构造时才崩。
-        // 这是启动路径上唯一一处主动打开容器的地方，其余访问都指望它先跑过。
-        do {
-            try SharedDataManager.bootstrap()
-        } catch {
-            StartupFailure.presentAndExit(error)
-        }
-    }
+    private var serviceTasks: [Task<Void, Never>] = []
+    private var didStopServices = false
+    private var didRegisterHandlers = false
+    private var finderExtensionReloadAlert: NSAlert?
 
     // MARK: - 重连机制状态
 
@@ -95,13 +71,71 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let maxRunningMessageRetryCount: Int = 6
 
     func applicationDidFinishLaunching(_ aNotification: Notification) {
+        guard !Self.isRunningTests else { return }
         logger.info("applicationDidFinishLaunching called")
+        coordinator.onPhaseChange = { [weak self] phase in
+            guard let self else { return }
+            switch phase {
+            case .yielding:
+                self.stopPrimaryServices()
+            case .waitingForExit, .failed:
+                self.logger.info("showing instance status for \(String(describing: phase), privacy: .public)")
+                NotificationCenter.default.post(name: .openSettingsRequested, object: nil)
+            default:
+                break
+            }
+        }
 
-        // 更新后 /Applications 里是新副本，废纸篓或原位置可能还留着旧副本，两者
-        // 可以同时运行，并且都会响应 Finder 扩展的点击。在注册任何消息处理器之前
-        // 先收敛成一个；如果另一个副本更该留下，这里直接退出。
-        guard SingleInstanceGuard.enforceTermination() else { return }
+        Task { await startPrimaryServices() }
+    }
 
+    func startPrimaryServices() async {
+        do {
+            let acquired = try await coordinator.acquire()
+            guard acquired, coordinator.phase == .acquired else { return }
+            try SharedDataManager.bootstrap()
+            guard coordinator.phase == .acquired else { return }
+
+            let context = ModelContext(SharedDataManager.sharedModelContainer)
+            await SharedDataManager.initializeDefaultData(context: context)
+            guard coordinator.phase == .acquired else { return }
+
+            let state = AppState.shared
+            state.refresh()
+            appState = state
+            registerHandlers()
+            guard coordinator.phase == .acquired else { return }
+            guard try coordinator.activate() else { return }
+
+            migrateLegacyLaunchAtLoginSetting()
+            decideInitialWindow()
+            publishRunningNotification()
+            publishMenuConfiguration()
+            startRunningMessageRetry()
+            updateController.start()
+        } catch {
+            logger.error("primary services failed: \(error.localizedDescription, privacy: .public)")
+            coordinator.fail(error.localizedDescription)
+        }
+    }
+
+    func stopPrimaryServices() {
+        guard !didStopServices else { return }
+        didStopServices = true
+        let shouldAnnounceQuit = coordinator.didBecomeActive
+        let instanceID = coordinator.instanceID
+        coordinator.beginTermination()
+        for task in serviceTasks {
+            task.cancel()
+        }
+        serviceTasks.removeAll()
+        messager.removeExtensionHandlers()
+        if shouldAnnounceQuit {
+            messager.sendQuitNotification(from: instanceID)
+        }
+    }
+
+    private func decideInitialWindow() {
         // 设置窗口打开策略。注意 RClick 是 LSUIElement 应用，启动时系统不会
         // 激活它（NSApp.isActive 恒为 false），无法用激活状态区分启动来源，
         // 改用两个显式信号：
@@ -123,85 +157,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 NotificationCenter.default.post(name: .openSettingsRequested, object: nil)
             }
-        }
-
-        // 监听菜单配置更新通知（设置页 toggle 动作时触发）
-        NotificationCenter.default.addObserver(
-            forName: .menuConfigShouldUpdate,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in
-                self?.sendMenuConfigurationUpdate()
-            }
-        }
-
-        // RClick 是菜单栏应用，Dock 里不该出现它。这件事由 Info.plist 的
-        // `LSUIElement`（构建设置 `INFOPLIST_KEY_LSUIElement`）声明，进程从第一
-        // 瞬间就是 agent —— 不再像以前那样先作为普通 App 启动、再在这里用
-        // `setActivationPolicy(.accessory)` 补救：那条路要求本次启动走到这一行，
-        // 而启动早期的失败路径（见 AppDelegate.init）和首启异常都会留下一个带
-        // Dock 图标的普通 App。曾经读 `SHOW_IN_DOCK` 做开关，但没有任何代码写过
-        // 那个键、设置页也没有开关，只有"看起来可配"的假象，一并删掉了。
-
-        // 迁移旧的"开机登录"设置（修复前该开关只写入 UserDefaults，未真正注册登录项）
-        migrateLegacyLaunchAtLoginSetting()
-
-        // 执行数据迁移
-        Task { @MainActor [weak self] in
-            guard let self = self else { return }
-
-            // 初始化默认数据
-            let context = ModelContext(SharedDataManager.sharedModelContainer)
-            await SharedDataManager.initializeDefaultData(context: context)
-
-            // 补齐全默认动作后刷新内存快照，让新增动作在本次启动就进入菜单
-            appState.refresh()
-            sendMenuConfigurationUpdate()
-
-            // Preload icons for all apps to improve performance
-            Task { @MainActor in
-                IconCache.shared.preloadIcons(for: appState.apps.map { $0.url })
-            }
-
-            // Register message handlers using type-safe API
-            logger.info("Registering message handlers")
-            messager.onExtensionMessage(.click) { [weak self] data in
-                guard let self = self else { return }
-                if let event: ClickEventPayload = messager.decodeSignedData(data) {
-                    // 确认收到，供扩展判断主程序可通信性（操作成败另议）
-                    messager.sendActionAck()
-                    Task { @MainActor in
-                        await self.handleClickEvent(event)
-                    }
-                } else {
-                    logger.warning("Invalid click event data")
-                }
-            }
-
-            messager.onExtensionMessage(.heartbeat) { [weak self] _ in
-                guard let self = self else { return }
-                logger.debug("Received heartbeat from extension")
-                // Acknowledge every heartbeat without re-sending the menu configuration.
-                // The extension needs a reply to keep its own liveness cache online.
-                let reconnected = pluginActivity.receive()
-                messager.sendRunningNotification()
-                if reconnected {
-                    sendMenuConfigurationUpdate()
-                }
-            }
-
-            // 处理 Extension 请求菜单配置
-            messager.onExtensionMessage(.requestConfig) { [weak self] _ in
-                guard let self = self else { return }
-                logger.info("Received menu config request from extension")
-                self.sendMenuConfigurationUpdate()
-            }
-
-            // 启动 running 消息重试机制
-            startRunningMessageRetry()
-
-            sendObserveDirMessage()
         }
     }
 
@@ -228,7 +183,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        messager.sendQuitNotification()
+        stopPrimaryServices()
         logger.info("applicationWillTerminate")
     }
 
@@ -249,20 +204,109 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Message Handlers
 
-    func sendObserveDirMessage() {
-        let directories: [String] = []
-        messager.sendRunningNotification(directories: directories)
-        if !pluginRunning {
+    private func registerHandlers() {
+        guard !didRegisterHandlers else { return }
+        didRegisterHandlers = true
+
+        NotificationCenter.default.addObserver(
+            forName: .menuConfigShouldUpdate,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
             Task { @MainActor in
-                try? await Task.sleep(for: .seconds(3))
-                sendObserveDirMessage()
+                self?.publishMenuConfiguration()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .hostStillRunningRequested,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.publishRunningNotification()
+            }
+        }
+
+        logger.info("Registering message handlers")
+        messager.onExtensionMessage(.click) { [weak self] message in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.coordinator.acceptsRequests(for: message.targetInstanceID ?? self.coordinator.instanceID)
+                else { return }
+                guard let event: ClickEventPayload = self.messager.decodeSignedData(message.signedData) else {
+                    self.logger.warning("Invalid click event data")
+                    return
+                }
+                guard message.targetInstanceID != nil else {
+                    self.showFinderExtensionReloadAlert()
+                    return
+                }
+                self.messager.sendActionAck(requestID: message.requestID, from: self.coordinator.instanceID)
+                await self.handleClickEvent(event)
+            }
+        }
+
+        messager.onExtensionMessage(.heartbeat) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.coordinator.acceptsRequests(for: self.coordinator.instanceID) else { return }
+                self.logger.debug("Received heartbeat from extension")
+                let reconnected = self.pluginActivity.receive()
+                self.publishRunningNotification()
+                if reconnected {
+                    self.publishMenuConfiguration()
+                }
+            }
+        }
+
+        messager.onExtensionMessage(.requestConfig) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                guard self.coordinator.acceptsRequests(for: self.coordinator.instanceID) else { return }
+                self.logger.info("Received menu config request from extension")
+                self.publishMenuConfiguration()
             }
         }
     }
 
-    func sendMenuConfigurationUpdate() {
+    private func showFinderExtensionReloadAlert() {
+        guard finderExtensionReloadAlert == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = AppLocalization.localized("Reload the RClick Finder extension")
+        alert.informativeText = AppLocalization.localized(
+            "Finder is still using the previous version of the RClick extension. In System Settings, turn off the RClick extension and turn it back on. Then try the Finder action again."
+        )
+        let settingsButton = alert.addButton(withTitle: AppLocalization.localized("Settings…"))
+        settingsButton.target = self
+        settingsButton.action = #selector(openFinderSettingsFromAlert)
+        let laterButton = alert.addButton(withTitle: AppLocalization.localized("Later"))
+        laterButton.target = self
+        laterButton.action = #selector(dismissFinderExtensionReloadAlert)
+        finderExtensionReloadAlert = alert
+        alert.layout()
+        NSApp.activate()
+        alert.window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func openFinderSettingsFromAlert() {
+        dismissFinderExtensionReloadAlert()
+        PermissionChecker.openFinderExtensionSettings()
+    }
+
+    @objc private func dismissFinderExtensionReloadAlert() {
+        finderExtensionReloadAlert?.window.orderOut(nil)
+    }
+
+    func publishRunningNotification(directories: [String] = []) {
+        guard coordinator.acceptsRequests(for: coordinator.instanceID) else { return }
+        messager.sendRunningNotification(from: coordinator.instanceID, directories: directories)
+    }
+
+    func publishMenuConfiguration() {
+        guard let appState, coordinator.acceptsRequests(for: coordinator.instanceID) else { return }
         let config = RCRuntime.shared.menuService.buildConfig(from: appState)
-        messager.sendMenuConfig(config)
+        messager.sendMenuConfig(config, from: coordinator.instanceID)
         logger.debug("Sent menu configuration to extension: \(config.actions.count) actions, \(config.apps.count) apps")
     }
 
@@ -297,15 +341,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 启动 running 消息重试机制（每 5 秒发送一次，持续 30 秒）
     private func startRunningMessageRetry() {
-        Task { @MainActor in
+        let task = Task { @MainActor in
             for retryCount in 0..<self.maxRunningMessageRetryCount {
                 try? await Task.sleep(for: .seconds(5))
-                guard !self.pluginRunning else { break }
-                self.messager.sendRunningNotification()
+                guard !Task.isCancelled else { return }
+                guard !self.pluginActivity.isActive() else { break }
+                guard self.coordinator.acceptsRequests(for: self.coordinator.instanceID) else { return }
+                self.publishRunningNotification()
                 self.logger.debug("Sending running message retry \(retryCount + 1)/\(self.maxRunningMessageRetryCount)")
             }
-            logger.debug("Running message retry completed")
+            self.logger.debug("Running message retry completed")
         }
+        serviceTasks.append(task)
     }
 
+    private static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment.keys.contains { $0.hasPrefix("XCTest") }
+    }
 }
