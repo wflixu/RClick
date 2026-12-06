@@ -50,7 +50,13 @@ open RClick.xcodeproj
 xcodebuild -project RClick.xcodeproj -scheme RClick -destination 'platform=macOS'
 ```
 
-> **Note:** The FinderSync Extension requires code signing. When building for development, Xcode will automatically use your development team. You may need to adjust the signing settings in **Signing & Capabilities**.
+#### Signing a local Debug build
+
+To run RClick and its FinderSync extension with your own Apple Developer team, copy `Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig`. Set your Team ID, a unique app bundle ID, and an App Group for both targets. The FinderSync bundle ID uses the app bundle ID followed by `.FinderSyncExt`.
+
+Add your Apple account in Xcode and use automatic signing. For a `group.` identifier, the app and extension both need provisioning profiles authorizing that group. macOS also supports a `TEAM_ID.group-name` identifier for apps signed by that team. See [Apple's macOS App Group guide](https://developer.apple.com/documentation/xcode/accessing-app-group-containers).
+
+Run the `RClick` scheme with Debug, then enable the development copy of its Finder extension in System Settings and try a Finder context-menu action. The local file is ignored by Git and loaded only for Debug. A build with a separate app identity keeps its own settings and does not check the public release feed.
 
 ### Project Structure
 

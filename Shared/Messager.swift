@@ -286,8 +286,8 @@ class Messager: @unchecked Sendable {
     nonisolated(unsafe) private var extensionToMainHandlers: [ExtensionToMainAction: (ExtensionMessage) -> Void] = [:]
 
     // 通知名称
-    static let mainToExtensionNotification = "RClick.MainToExtension"
-    static let extensionToMainNotification = "RClick.ExtensionToMain"
+    static let mainToExtensionNotification = "\(RClickIdentity.current.notificationPrefix).MainToExtension"
+    static let extensionToMainNotification = "\(RClickIdentity.current.notificationPrefix).ExtensionToMain"
 
     private let isExtension: Bool
 

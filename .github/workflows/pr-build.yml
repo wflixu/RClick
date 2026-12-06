@@ -68,7 +68,7 @@ jobs:
           test -d "$GITHUB_APP/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
           otool -L "$GITHUB_APP/Contents/MacOS/RClick.debug.dylib" | grep -F "Sparkle.framework"
           /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$GITHUB_APP/Contents/Info.plist" | grep -F "appcast.xml"
-          for entitlements in RClick/RClick.entitlements RClick/RClickDebug.entitlements; do
-            grep -F "cn.wflixu.RClick-spks" "$entitlements"
-            grep -F "cn.wflixu.RClick-spki" "$entitlements"
+          for service in spks spki; do
+            grep -F "cn.wflixu.RClick-$service" RClick/RClick.entitlements
+            grep -F "\$(PRODUCT_BUNDLE_IDENTIFIER)-$service" RClick/RClickDebug.entitlements
           done

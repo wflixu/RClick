@@ -26,7 +26,7 @@ final class UpdateController: ObservableObject {
 
     /// 幂等。初始化失败时保留错误日志，不把失败记成已经启动。
     func start() {
-        guard !didStart else { return }
+        guard RClickIdentity.current.usesReleaseIdentity, !didStart else { return }
         do {
             try updaterController.updater.start()
             didStart = true

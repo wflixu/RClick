@@ -76,7 +76,7 @@ struct HostMessageRoutingTests {
             ],
             appexBundleURL: appex,
             bundleIdentifierAt: { url in
-                url.path == "/Applications/RClick.app" ? "cn.wflixu.RClick" : "cn.wflixu.Other"
+                url.path == "/Applications/RClick.app" ? HostLaunchSelection.hostBundleID : "cn.wflixu.Other"
             }
         )
         #expect(chosen?.path == "/Applications/RClick.app")
