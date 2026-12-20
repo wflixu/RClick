@@ -54,35 +54,9 @@ extension OpenWithApp {
         self.init(appURL: url)
     }
 
-    static var vscode: OpenWithApp? {
-        // 尝试多个 VS Code 变体的 bundle identifier
-        let identifiers = [
-            "com.microsoft.VSCode",
-            "com.microsoft.VSCodeInsiders",
-        ]
-        if let id = identifiers.first(where: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }),
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            return OpenWithApp(appURL: url)
-        }
-        // 回退：搜索常见路径
-        let commonPaths = [
-            "/Applications/Visual Studio Code.app",
-            "/Applications/Visual Studio Code - Insiders.app",
-            NSHomeDirectory() + "/Applications/Visual Studio Code.app",
-        ]
-        for path in commonPaths {
-            if FileManager.default.fileExists(atPath: path) {
-                return OpenWithApp(appURL: URL(fileURLWithPath: path))
-            }
-        }
-        return nil
-    }
     static let terminal = OpenWithApp(bundleIdentifier: "com.apple.Terminal")
     static var defaultApps: [OpenWithApp] {
-        [
-            .terminal,
-            vscode,
-        ].compactMap { $0 }
+        [.terminal].compactMap { $0 }
     }
 }
 
