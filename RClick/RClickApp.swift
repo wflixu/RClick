@@ -235,7 +235,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard self.coordinator.acceptsRequests(for: message.targetInstanceID ?? self.coordinator.instanceID)
                 else { return }
                 guard let event: ClickEventPayload = self.messager.decodeSignedData(message.signedData) else {
-                    self.logger.warning("Invalid click event data")
+                    if MessageSecurity.hasLegacySignature(message.signedData) {
+                        self.showFinderExtensionReloadAlert()
+                    } else {
+                        self.logger.warning("Invalid click event data")
+                    }
                     return
                 }
                 guard message.targetInstanceID != nil else {

@@ -450,13 +450,29 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
             return menu
         }
 
+        // 按选中项过滤动作：压缩只对单个文件夹显示，解压只对单个 ZIP 文件显示。
+        // 这些动作只在“选中项”菜单里出现；空白处右键属于 container 菜单，
+        // 即使 Finder 在该场景返回了目标目录，也不能当作选中项。
+        let needsSelection: Bool = config.actions.contains {
+            ActionSelectionRules.requirement(forActionID: $0.id) != .any
+        }
+        let selectedURLs = needsSelection && menuKind == .contextualMenuForItems
+            ? (FIFinderSyncController.default().selectedItemURLs() ?? [])
+            : []
+        let visibleActions = config.actions.filter { action in
+            ActionSelectionRules.isSatisfied(
+                ActionSelectionRules.requirement(forActionID: action.id),
+                by: selectedURLs
+            )
+        }
+
         // 构建动作菜单
-        if !config.actions.isEmpty {
+        if !visibleActions.isEmpty {
             if config.actionsCollapsed {
                 // 折叠：使用子菜单
                 let actionsTitle = AppLocalization.localized("Actions")
                 let actionsSubMenu = NSMenu(title: actionsTitle)
-                for action in config.actions {
+                for action in visibleActions {
                     let item = makeActionItem(action)
                     actionsSubMenu.addItem(item)
                 }
@@ -466,7 +482,7 @@ class FinderSyncExt: FIFinderSync, @unchecked Sendable {
                 menu.addItem(actionsItem)
             } else {
                 // 不折叠：直接显示菜单项
-                for action in config.actions {
+                for action in visibleActions {
                     let item = makeActionItem(action)
                     menu.addItem(item)
                 }

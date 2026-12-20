@@ -84,13 +84,6 @@ struct AppsSettingsTabView: View {
                                     Text(item.name)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
-                                    if !item.arguments.isEmpty || !item.environment.isEmpty {
-                                        Text(appSummary(item))
-                                            .font(.caption)
-                                            .foregroundColor(.secondary)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                    }
                                 }
                             }
                         }
@@ -140,17 +133,6 @@ struct AppsSettingsTabView: View {
         )
     }
 
-    private func appSummary(_ item: OpenWithApp) -> String {
-        var parts: [String] = []
-        if !item.arguments.isEmpty {
-            parts.append(String(format: AppLocalization.localized("Arguments: %@"), item.arguments.joined(separator: "; ")))
-        }
-        if !item.environment.isEmpty {
-            parts.append(String(format: AppLocalization.localized("Environment variables: %lld"), Int64(item.environment.count)))
-        }
-        return parts.joined(separator: " · ")
-    }
-    
     @MainActor private func deleteApp(_ appItem: OpenWithApp) {
         if let index = appState.apps.firstIndex(where: { $0.id == appItem.id }) {
             appState.deleteApp(index: index)

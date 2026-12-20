@@ -53,6 +53,9 @@ final class ActionEntity {
             ActionEntity(id: "hide", name: "Hide", icon: "eye.slash", isEnabled: false, sortOrder: 3),
             ActionEntity(id: "unhide", name: "Unhide", icon: "eye", isEnabled: false, sortOrder: 4),
             ActionEntity(id: "airdrop", name: "AirDrop", icon: "paperplane", isEnabled: false, sortOrder: 5),
+            ActionEntity(id: "zip-compress", name: "Compress to ZIP", icon: "doc.zipper", isEnabled: true, sortOrder: 6),
+            ActionEntity(id: "zip-extract-here", name: "Extract Here", icon: "archivebox", isEnabled: true, sortOrder: 7),
+            ActionEntity(id: "zip-extract-to", name: "Extract to Folder…", icon: "folder", isEnabled: true, sortOrder: 8),
         ]
     }
 }

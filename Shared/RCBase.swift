@@ -216,8 +216,14 @@ extension RCAction {
     static let hideFileDir = RCAction(id: "hide", name: "Hide", enabled: false, idx: 3, icon: "eye.slash")
     static let unhideFileDir = RCAction(id: "unhide", name: "Unhide", enabled: false, idx: 4, icon: "eye")
     static let airdrop = RCAction(id: "airdrop", name: "AirDrop", enabled: false, idx: 5, icon: "paperplane")
+    static let zipCompress = RCAction(id: "zip-compress", name: "Compress to ZIP", enabled: true, idx: 6, icon: "doc.zipper")
+    static let zipExtractHere = RCAction(id: "zip-extract-here", name: "Extract Here", enabled: true, idx: 7, icon: "archivebox")
+    static let zipExtractTo = RCAction(id: "zip-extract-to", name: "Extract to Folder…", enabled: true, idx: 8, icon: "folder")
 
-    static let all: [RCAction] = [.copyPath, .copyFileName, .deleteDirect, .airdrop, .hideFileDir, .unhideFileDir]
+    static let all: [RCAction] = [
+        .copyPath, .copyFileName, .deleteDirect, .airdrop, .hideFileDir, .unhideFileDir,
+        .zipCompress, .zipExtractHere, .zipExtractTo,
+    ]
 }
 
 // New File Type
@@ -406,6 +412,9 @@ extension RCAction {
         case "hide": return AppLocalization.localized("Hide")
         case "unhide": return AppLocalization.localized("Unhide")
         case "airdrop": return AppLocalization.localized("AirDrop")
+        case "zip-compress": return AppLocalization.localized("Compress to ZIP")
+        case "zip-extract-here": return AppLocalization.localized("Extract Here")
+        case "zip-extract-to": return AppLocalization.localized("Extract to Folder…")
         default: return name
         }
     }

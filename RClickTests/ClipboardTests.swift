@@ -23,13 +23,13 @@ struct ClipboardTests {
         #expect(items[1].string(forType: .fileURL) == "file:///tmp/b.txt")
     }
 
-    @Test func copyPathsDecodesPercentEncoding() {
+    @Test func copyPathsKeepsPercentCharactersVerbatim() {
         let pasteboard = makePasteboard()
 
         Clipboard.copyPaths(["/tmp/a%20b.txt"], to: pasteboard)
 
-        #expect(pasteboard.string(forType: .string) == "/tmp/a b.txt")
-        #expect(pasteboard.pasteboardItems?.first?.string(forType: .fileURL) == "file:///tmp/a%20b.txt")
+        #expect(pasteboard.string(forType: .string) == "/tmp/a%20b.txt")
+        #expect(pasteboard.pasteboardItems?.first?.string(forType: .fileURL) == "file:///tmp/a%2520b.txt")
     }
 
     @Test func copyFileNamesWritesOneNamePerLineAndNoFileURLs() {
@@ -37,7 +37,7 @@ struct ClipboardTests {
 
         Clipboard.copyFileNames(["/tmp/a.txt", "/tmp/folder/b%20c.md"], to: pasteboard)
 
-        #expect(pasteboard.string(forType: .string) == "a.txt\nb c.md")
+        #expect(pasteboard.string(forType: .string) == "a.txt\nb%20c.md")
         #expect(pasteboard.pasteboardItems?.contains { $0.string(forType: .fileURL) != nil } == false)
     }
 

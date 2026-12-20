@@ -14,8 +14,6 @@ struct EditAppSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var itemName: String
-    @State private var arguments: String
-    @State private var environment: String
     @State private var opensNewInstance: Bool
     @State private var opensContainingDir: Bool?
 
@@ -23,8 +21,6 @@ struct EditAppSheetView: View {
         self.app = app
         self.appState = appState
         _itemName = State(initialValue: app.itemName)
-        _arguments = State(initialValue: app.arguments.joined(separator: "; "))
-        _environment = State(initialValue: app.environment.map { "\($0.key)=\($0.value)" }.joined(separator: "\n"))
         _opensNewInstance = State(initialValue: app.opensNewInstance)
         _opensContainingDir = State(initialValue: app.opensContainingDir)
     }
@@ -42,28 +38,6 @@ struct EditAppSheetView: View {
                         .textFieldStyle(.roundedBorder)
                 } header: {
                     Text(appLocalized: "Display Name")
-                }
-
-                Section {
-                    TextField(AppLocalization.localized("Arguments (semicolon separated)"), text: $arguments)
-                        .textFieldStyle(.roundedBorder)
-                } header: {
-                    Text(appLocalized: "Run Arguments")
-                } footer: {
-                    Text(appLocalized: "Separate multiple arguments with semicolons (;)")
-                        .foregroundColor(.secondary)
-                }
-
-                Section {
-                    TextEditor(text: $environment)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(height: 100)
-                        .border(Color.gray.opacity(0.2))
-                } header: {
-                    Text(appLocalized: "Environment Variables")
-                } footer: {
-                    Text(appLocalized: "Format: KEY=VALUE, one per line")
-                        .foregroundColor(.secondary)
                 }
 
                 Section {
@@ -113,22 +87,13 @@ struct EditAppSheetView: View {
         appState.updateApp(
             id: app.id,
             itemName: itemName,
-            arguments: arguments.components(separatedBy: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
-            environment: parseEnvironmentVariables(environment),
+            // 沙盒下无法可靠地把参数/环境变量传给被启动的 App，输入入口暂时隐藏；
+            // 保留已有存储值，避免编辑其他字段时把它们清空。
+            arguments: app.arguments,
+            environment: app.environment,
             opensNewInstance: opensNewInstance
         )
         appState.updateAppOpensContainingDir(id: app.id, value: opensContainingDir)
         notifyHostStillRunning()
-    }
-
-    private func parseEnvironmentVariables(_ text: String) -> [String: String] {
-        var result: [String: String] = [:]
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1)
-            if parts.count == 2 {
-                result[String(parts[0]).trimmingCharacters(in: .whitespaces)] = String(parts[1]).trimmingCharacters(in: .whitespaces)
-            }
-        }
-        return result
     }
 }

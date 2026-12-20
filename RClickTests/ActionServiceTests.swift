@@ -181,6 +181,25 @@ final class ActionServiceTests {
         #expect(confirmation.confirmCalls[0] == [file.path])
     }
 
+    @Test func deleteUsesTheLiteralPathWhenNameContainsPercentEncoding() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rclick-percent-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let literal = dir.appendingPathComponent("report%202026.txt")
+        let wouldBeDecoded = dir.appendingPathComponent("report 2026.txt")
+        try Data("literal".utf8).write(to: literal)
+        try Data("decoded".utf8).write(to: wouldBeDecoded)
+
+        let permission = MockPermission()
+        permission.hasAccessResult = true
+        let service = ActionService(state: MockState(), permission: permission, confirmation: MockConfirmation())
+        await service.deleteFoldorFile([literal.path], "ctx-items")
+
+        #expect(!FileManager.default.fileExists(atPath: literal.path))
+        #expect(FileManager.default.fileExists(atPath: wouldBeDecoded.path))
+    }
+
 
     @Test func deleteIsSkippedWhenPromptGrantsUnrelatedDirectory() async throws {
         let (dir, file) = try makeTempFile()

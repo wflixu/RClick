@@ -498,19 +498,6 @@ class Messager: @unchecked Sendable {
     /// 解码并验证签名的数据为指定类型
     func decodeSignedData<T: Codable>(_ signedData: Data?, as type: T.Type = T.self) -> T? {
         guard let signedData = signedData else { return nil }
-
-        do {
-            let signedPayload = try JSONDecoder().decode(SignedPayload<T>.self, from: signedData)
-
-            if MessageSecurity.verify(signedPayload) {
-                return signedPayload.payload
-            } else {
-                logger.warning("Message signature verification failed, dropping message")
-                return nil
-            }
-        } catch {
-            logger.error("Failed to decode signed data: \(error)")
-            return nil
-        }
+        return MessageSecurity.decode(signedData)
     }
 }

@@ -20,11 +20,18 @@ final class ActionService {
     private let state: ActionStateProviding
     private let permission: PermissionProviding
     private let confirmation: DeleteConfirmationProviding
+    private let zipService: ZipProviding
 
-    init(state: ActionStateProviding, permission: PermissionProviding, confirmation: DeleteConfirmationProviding) {
+    init(
+        state: ActionStateProviding,
+        permission: PermissionProviding,
+        confirmation: DeleteConfirmationProviding,
+        zipService: ZipProviding = ZipService()
+    ) {
         self.state = state
         self.permission = permission
         self.confirmation = confirmation
+        self.zipService = zipService
     }
 
     // MARK: - SystemActions
@@ -111,7 +118,7 @@ final class ActionService {
         logger.debug("开始打开常用目录，目标路径：\(target)")
 
         for dirPath in target {
-            let path = dirPath.removingPercentEncoding ?? dirPath
+            let path = dirPath
             let url = URL(fileURLWithPath: path, isDirectory: true)
 
             if !permission.hasAccess(to: url) {
@@ -146,9 +153,100 @@ final class ActionService {
             await hideFilesAndDirs(target, trigger)
         case "airdrop":
             await showAirDrop(target, trigger)
+        case "zip-compress":
+            await compressFolder(target)
+        case "zip-extract-here":
+            await extractZip(target, choosingDestination: false)
+        case "zip-extract-to":
+            await extractZip(target, choosingDestination: true)
         default:
             logger.warning("no action id matched")
         }
+    }
+
+    // MARK: - ArchiveActions
+
+    /// 把选中的单个文件夹压成同名 .zip，产物放在文件夹同级目录。
+    func compressFolder(_ target: [String]) async {
+        let urls = target.map { URL(fileURLWithPath: $0) }
+        guard ActionSelectionRules.isSatisfied(.singleFolder, by: urls), let folder = urls.first else {
+            logger.warning("zip-compress requires exactly one folder, got \(target.count) target(s)")
+            return
+        }
+        guard await ensureDirectoryAccess(to: folder.deletingLastPathComponent()) else { return }
+
+        do {
+            let output = try await zipService.compress(folder: folder)
+            NSWorkspace.shared.activateFileViewerSelecting([output])
+        } catch {
+            logger.error("compress failed for \(folder.path): \(error.localizedDescription, privacy: .public)")
+            presentZipFailure(title: AppLocalization.localized("Compression failed"))
+        }
+    }
+
+    /// 解压选中的单个 .zip。choosingDestination 为 true 时先让用户选择目标文件夹。
+    func extractZip(_ target: [String], choosingDestination: Bool) async {
+        let urls = target.map { URL(fileURLWithPath: $0) }
+        guard ActionSelectionRules.isSatisfied(.singleZipFile, by: urls), let zip = urls.first else {
+            logger.warning("zip extraction requires exactly one .zip file, got \(target.count) target(s)")
+            return
+        }
+        let sourceDirectory = zip.deletingLastPathComponent()
+        guard await ensureDirectoryAccess(to: sourceDirectory) else { return }
+
+        let destinationDirectory: URL
+        if choosingDestination {
+            guard let chosen = chooseExtractionDestination(defaultDirectory: sourceDirectory) else { return }
+            permission.saveBookmark(for: chosen)
+            guard permission.hasAccess(to: chosen) else {
+                logger.warning("chosen extraction folder is not accessible: \(chosen.path)")
+                return
+            }
+            destinationDirectory = chosen
+        } else {
+            destinationDirectory = sourceDirectory
+        }
+
+        do {
+            let output = try await zipService.extract(zip: zip, to: destinationDirectory)
+            NSWorkspace.shared.activateFileViewerSelecting([output])
+        } catch {
+            logger.error("extract failed for \(zip.path): \(error.localizedDescription, privacy: .public)")
+            presentZipFailure(title: AppLocalization.localized("Extraction failed"))
+        }
+    }
+
+    private func ensureDirectoryAccess(to url: URL) async -> Bool {
+        if permission.hasAccess(to: url) { return true }
+        guard await permission.promptForPermission(for: url) != nil else {
+            logger.warning("用户取消授权，跳过 ZIP 操作：\(url.path)")
+            return false
+        }
+        return permission.hasAccess(to: url)
+    }
+
+    private func chooseExtractionDestination(defaultDirectory: URL) -> URL? {
+        let panel = NSOpenPanel()
+        panel.message = AppLocalization.localized("Choose a folder to extract the ZIP archive into")
+        panel.prompt = AppLocalization.localized("Extract")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = defaultDirectory
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func presentZipFailure(title: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = AppLocalization.localized(
+            "The file may be damaged, encrypted, or you may not have permission to write here."
+        )
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: AppLocalization.localized("OK"))
+        alert.runModal()
     }
 
     func showAirDrop(_ target: [String], _ trigger: String) async {
@@ -167,7 +265,7 @@ final class ActionService {
         }
 
         for item in target {
-            let decodedPath = item.removingPercentEncoding ?? item
+            let decodedPath = item
             logger.info("airdrop path \(decodedPath)")
 
             if Utils.isProtectedFolder(decodedPath) {
@@ -221,7 +319,7 @@ final class ActionService {
         logger.info("开始取消隐藏文件和目录，目标路径：\(target)")
         if let dirPath = target.first {
             let fileManager = FileManager.default
-            let path = dirPath.removingPercentEncoding ?? dirPath
+            let path = dirPath
             logger.info("处理主目录：\(path)")
             let url = URL(fileURLWithPath: path)
 
@@ -267,7 +365,7 @@ final class ActionService {
         let fileManager = FileManager.default
 
         if trigger == "ctx-container", let dirPath = target.first {
-            let path = dirPath.removingPercentEncoding ?? dirPath
+            let path = dirPath
             logger.info("处理主目录：\(path)")
             let url = URL(fileURLWithPath: path)
 
@@ -300,7 +398,7 @@ final class ActionService {
             }
         } else if trigger == "ctx-items" {
             for dirPath in target {
-                let path = dirPath.removingPercentEncoding ?? dirPath
+                let path = dirPath
                 logger.info("处理路径：\(path)")
                 let url = URL(fileURLWithPath: path)
 
@@ -348,7 +446,7 @@ final class ActionService {
 
         var pathsToDelete: [String] = []
         for item in target {
-            let decodedPath = item.removingPercentEncoding ?? item
+            let decodedPath = item
 
             if Utils.isProtectedFolder(decodedPath) {
                 let alert = NSAlert()
@@ -500,7 +598,7 @@ final class ActionService {
     /// 解析新建文件的目标目录（目录直接用；文件取父目录）
     private func targetDirectoryForNewFile(_ target: [String]) -> String? {
         guard let rawPath = target.first else { return nil }
-        let path = rawPath.removingPercentEncoding ?? rawPath
+        let path = rawPath
         var isDirectory: ObjCBool = false
 
         if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) {
