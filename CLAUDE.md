@@ -36,7 +36,7 @@ RClick follows a dual-process architecture:
 The main app and extension communicate via `DistributedNotificationCenter`:
 - **Extension → App**: `RClick.ExtensionToMain` (click events, heartbeat, requestConfig)
 - **App → Extension**: `RClick.MainToExtension` (menu config, running, quit, actionAck)
-- Messages are HMAC-SHA256 signed (`MessageSecurity`) and JSON-encoded via `Messager`
+- Messages are HMAC-SHA256 signed (`MessageSecurity`) with a per-install key stored in the shared App Group container, and JSON-encoded via `Messager`. Decode business data only from the verified JSON
 - Implementation: [Messager.swift](Shared/Messager.swift)
 
 ### 4. State Management
@@ -91,6 +91,7 @@ swiftlint
 2. Add to `RCAction.all` static property
 3. Handle action in [ActionService.swift](RClick/Runtime/ActionService.swift) in `actionHandler()` method
 4. Extension receives action via menu callback and sends `.click` message to main app (via `Messager`)
+5. If the action should appear only for certain selections, declare the requirement in [Shared/ActionSelectionRules.swift](Shared/ActionSelectionRules.swift); the extension filters the menu from it and the main app validates again on click
 
 ### Adding New File Templates
 

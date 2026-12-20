@@ -8,12 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Default Open With apps now include Terminal only; Visual Studio Code remains available from the preset list
+- The Run Arguments and Environment Variables editors were removed from app settings, along with the README promise, because the sandboxed launcher never applied them
 - Copy Path now copies every selected item, one path per line, and writes file URLs so Finder can paste the files themselves. Copy File Name copies every selected item's name the same way
 - Keep Finder workspace icon caches warm with background preloading and main-thread image resizing
 - Use lightweight heartbeat replies and reconnect from the last peer activity
 - Direct Delete now always asks for confirmation before permanently removing files. Hold Option while choosing it to skip the prompt
 
 ### Added
+- ZIP actions: **Compress to ZIP** for a single folder, and **Extract Here** / **Extract to Folder…** for a single ZIP file. Extraction follows Finder's single-top-level-folder behavior, and existing names receive a numeric suffix instead of being overwritten
 - Settings backup: export the full configuration as JSON, import it on the same or another Mac, and export the app's logs
 - Copy File Name action, which puts the selected item's name (without its path) on the clipboard
 - Built-in app presets, per-app toolbar/context-menu visibility, and none/simple/original icon styles
@@ -22,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Settings open on manual launch/reopen while hint-triggered and detected login launches stay quiet
 
 ### Fixed
+- IPC messages are decoded only from the signed JSON data; changing the plaintext `payload` field no longer changes the decoded data. Signing keys are generated per install in the shared App Group container, and messages signed with the pre-2.4 fixed key are only recognized to prompt a Finder-extension reload
+- File actions no longer percent-decode raw Finder paths, so names containing `%xx` are handled literally
+- ZIP operations no longer deadlock when `ditto` writes large stderr output, ignore hidden metadata when deciding the extracted folder layout, and retry output naming when another operation claims the name
 - Updates no longer report success when the install failed. Installation errors are surfaced, the staged bundle's version is checked before it replaces the old app, and a failed relaunch keeps the current app running instead of quitting
 - Updating from outside /Applications installs the new version and moves the old copy to the Trash, and an older RClick instance now quits itself as soon as a newer one starts. Two copies used to stay on disk and handle every Finder click twice
 - External disks and mounted disk images no longer wear RClick's app icon in the Finder sidebar. RClick declares the `externaldrive` symbol, so those entries keep a drive icon instead
