@@ -13,7 +13,7 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/wflixu/RClick/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>REPLACE_WITH_ED25519_PUBLIC_KEY</string>
+	<string>oWfjVC2zSbV+z5SICzzb3IM8OMY6LlwFzv/3Hq8LVCA=</string>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUVerifyUpdateBeforeExtraction</key>
