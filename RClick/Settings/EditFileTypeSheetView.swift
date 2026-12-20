@@ -26,8 +26,6 @@ struct EditFileTypeSheetView: View {
     @State private var showSelectApp = false
     @State private var showSelectTemplate = false
 
-    let messager = Messager.shared
-
     private let iconToSF: [String: String] = [
         "icon-file-json": "curlybraces",
         "icon-file-txt": "doc.text",
@@ -238,6 +236,6 @@ struct EditFileTypeSheetView: View {
         Task { @MainActor in
             appState.sync()
         }
-        messager.sendRunningNotification()
+        notifyHostStillRunning()
     }
 }

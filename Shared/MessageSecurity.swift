@@ -6,32 +6,60 @@
 //  基于：HMAC-SHA256 签名算法
 //
 
-import Foundation
 import CryptoKit
+import Darwin
+import Foundation
 import OSLog
-
-// MARK: - Logger
-
-private let logger = Logger(
-    subsystem: Bundle.main.bundleIdentifier ?? "RClick",
-    category: "MessageSecurity"
-)
+import Security
 
 // MARK: - 消息签名管理器
 
-/// 为 IPC 消息提供 HMAC-SHA256 签名验证
-public class MessageSecurity {
+/// 为 IPC 消息提供 HMAC-SHA256 签名验证。
+/// 签名密钥每次安装随机生成，保存在 App Group 容器中，主程序与扩展共享。
+nonisolated enum MessageSecurity {
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "RClick",
+        category: "MessageSecurity"
+    )
+    private static let keyFileName = "ipc-hmac.key"
+    private static let keyByteCount = 32
+    /// 2.4.0 之前版本使用的固定密钥。仅用于识别旧扩展并提示用户重载，
+    /// 绝不能用它验证、解码或执行任何业务消息。
+    private static let legacyKey = "RClick_IPC_SharedKey_2026_v1"
 
-    // 共享密钥 - 应存储在 Keychain 中，这里使用常量简化实现
-    private static let sharedKey = "RClick_IPC_SharedKey_2026_v1"
+    private enum KeyError: Error {
+        case missingAppGroupContainer
+        case randomGenerationFailed
+        case writeFailed
+    }
+
+    /// 只解码签名信封，不解析 `payload`。业务数据只从已验签的 `jsonData` 解码。
+    private struct SignedEnvelope: Decodable {
+        let signature: String
+        let jsonData: String
+    }
+
+    /// 每安装一份的签名密钥文件路径（App Group 容器内）。
+    static func defaultKeyURL() throws -> URL {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: SharedAppGroup.identifier
+        ) else {
+            throw KeyError.missingAppGroupContainer
+        }
+        return container.appendingPathComponent(keyFileName)
+    }
 
     /// 为消息载荷添加 HMAC 签名
     /// - Parameter payload: 需要签名的消息载荷
     /// - Returns: 带签名的消息结构
     /// - Throws: 如果编码失败则抛出错误
-    public static func sign<T: Codable>(_ payload: T) throws -> SignedPayload<T> {
+    static func sign<T: Codable>(_ payload: T) throws -> SignedPayload<T> {
+        try sign(payload, keyFileURL: try defaultKeyURL())
+    }
+
+    static func sign<T: Codable>(_ payload: T, keyFileURL: URL) throws -> SignedPayload<T> {
         let data = try JSONEncoder().encode(payload)
-        let key = SymmetricKey(data: sharedKey.data(using: .utf8)!)
+        let key = try symmetricKey(at: keyFileURL)
         let hmac = HMAC<SHA256>.authenticationCode(for: data, using: key)
 
         return SignedPayload(
@@ -44,19 +72,55 @@ public class MessageSecurity {
     /// 验证消息签名
     /// - Parameter signed: 带签名的消息结构
     /// - Returns: 签名是否有效
-    public static func verify<T: Codable>(_ signed: SignedPayload<T>) -> Bool {
-        guard let signatureData = Data(base64Encoded: signed.signature) else {
-            logger.error("Failed to decode signature from base64")
+    static func verify<T: Codable>(_ signed: SignedPayload<T>) -> Bool {
+        guard let keyURL = try? defaultKeyURL() else { return false }
+        return verify(signed, keyFileURL: keyURL)
+    }
+
+    static func verify<T: Codable>(_ signed: SignedPayload<T>, keyFileURL: URL) -> Bool {
+        verify(
+            signature: signed.signature,
+            jsonDataBase64: signed.jsonData,
+            keyFileURL: keyFileURL
+        )
+    }
+
+    /// 验证签名并从已验签的 `jsonData` 解码业务数据。
+    /// 不信任 `SignedPayload.payload`——篡改它不会改变解码结果。
+    static func decode<T: Codable>(_ signedData: Data, keyFileURL: URL? = nil) -> T? {
+        do {
+            let envelope = try JSONDecoder().decode(SignedEnvelope.self, from: signedData)
+            let keyURL = try keyFileURL ?? defaultKeyURL()
+            guard let raw = Data(base64Encoded: envelope.jsonData),
+                  verify(
+                      signature: envelope.signature,
+                      jsonDataBase64: envelope.jsonData,
+                      keyFileURL: keyURL
+                  )
+            else {
+                logger.warning("Message signature verification failed, dropping message")
+                return nil
+            }
+            return try JSONDecoder().decode(T.self, from: raw)
+        } catch {
+            logger.error("Failed to decode signed data: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    private static func verify(signature: String, jsonDataBase64: String, keyFileURL: URL) -> Bool {
+        guard let signatureData = Data(base64Encoded: signature),
+              let payloadData = Data(base64Encoded: jsonDataBase64)
+        else {
+            logger.error("Failed to decode signature or jsonData from base64")
             return false
         }
 
-        // 从保存的 jsonData 恢复原始数据
-        guard let payloadData = Data(base64Encoded: signed.jsonData) else {
-            logger.error("Failed to decode jsonData from base64")
+        guard let keyData = try? loadOrCreateKey(at: keyFileURL) else {
+            logger.error("Failed to load IPC signing key")
             return false
         }
-
-        let key = SymmetricKey(data: sharedKey.data(using: .utf8)!)
+        let key = SymmetricKey(data: keyData)
 
         // 计算预期的 HMAC（使用保存的原始数据）
         let expectedHMAC = HMAC<SHA256>.authenticationCode(for: payloadData, using: key)
@@ -66,32 +130,80 @@ public class MessageSecurity {
 
         // 添加详细日志
         logger.debug("Signature verification: \(isValid ? "PASSED" : "FAILED")")
-        logger.debug("Signature prefix: \(signed.signature.prefix(20))...")
+        logger.debug("Signature prefix: \(signature.prefix(20))...")
         logger.debug("Payload data hash: \(MessageSecurity.hash(payloadData).prefix(16))...")
 
         return isValid
+    }
+
+    private static func symmetricKey(at url: URL) throws -> SymmetricKey {
+        SymmetricKey(data: try loadOrCreateKey(at: url))
+    }
+
+    /// 判断消息是否由旧版固定密钥签名。仅用于提示「Finder 仍在使用旧扩展」。
+    static func hasLegacySignature(_ signedData: Data?) -> Bool {
+        guard let signedData,
+              let envelope = try? JSONDecoder().decode(SignedEnvelope.self, from: signedData),
+              let signatureData = Data(base64Encoded: envelope.signature),
+              let payloadData = Data(base64Encoded: envelope.jsonData)
+        else {
+            return false
+        }
+        let key = SymmetricKey(data: Data(legacyKey.utf8))
+        let expected = HMAC<SHA256>.authenticationCode(for: payloadData, using: key)
+        return signatureData.elementsEqual(Data(expected))
+    }
+
+    /// 读取或原子创建每安装一份的随机密钥。
+    private static func loadOrCreateKey(at url: URL) throws -> Data {
+        if let existing = try? Data(contentsOf: url), existing.count == keyByteCount {
+            return existing
+        }
+
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        var randomBytes = [UInt8](repeating: 0, count: keyByteCount)
+        guard SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes) == errSecSuccess else {
+            throw KeyError.randomGenerationFailed
+        }
+        let keyData = Data(randomBytes)
+
+        // 先写临时文件再原子 link 发布；若另一进程抢先创建，直接读取已有密钥。
+        let temporaryURL = url.deletingLastPathComponent()
+            .appendingPathComponent("ipc-hmac-\(UUID().uuidString).tmp")
+        guard fileManager.createFile(
+            atPath: temporaryURL.path,
+            contents: keyData,
+            attributes: [.posixPermissions: 0o600]
+        ) else {
+            throw KeyError.writeFailed
+        }
+        defer { try? fileManager.removeItem(at: temporaryURL) }
+        if link(temporaryURL.path, url.path) == 0 {
+            return keyData
+        }
+        guard let existing = try? Data(contentsOf: url), existing.count == keyByteCount else {
+            throw KeyError.writeFailed
+        }
+        return existing
     }
 }
 
 // MARK: - 带签名的消息载荷
 
 /// 包装原始载荷并添加 HMAC 签名
-public struct SignedPayload<T: Codable>: Codable {
+nonisolated struct SignedPayload<T: Codable>: Codable {
     /// 原始消息载荷
-    public let payload: T
+    let payload: T
 
     /// Base64 编码的 HMAC-SHA256 签名
-    public let signature: String
+    let signature: String
 
     /// Base64 编码的原始 JSON 数据（用于验证）
-    public let jsonData: String
+    let jsonData: String
 
-    /// 初始化器
-    /// - Parameters:
-    ///   - payload: 原始消息载荷
-    ///   - signature: Base64 编码的签名
-    ///   - jsonData: Base64 编码的原始 JSON 数据
-    public init(payload: T, signature: String, jsonData: String) {
+    init(payload: T, signature: String, jsonData: String) {
         self.payload = payload
         self.signature = signature
         self.jsonData = jsonData
@@ -112,7 +224,7 @@ extension MessageSecurity {
     /// 计算消息的 SHA256 哈希（用于日志脱敏和去重）
     /// - Parameter data: 消息数据
     /// - Returns: SHA256 哈希的十六进制字符串
-    public static func hash(_ data: Data) -> String {
+    nonisolated static func hash(_ data: Data) -> String {
         let hash = SHA256.hash(data: data)
         return hash.compactMap { String(format: "%02x", $0) }.joined()
     }
@@ -120,7 +232,7 @@ extension MessageSecurity {
     /// 计算消息的 SHA256 哈希（用于日志脱敏和去重）
     /// - Parameter string: 消息字符串
     /// - Returns: SHA256 哈希的十六进制字符串
-    public static func hash(_ string: String) -> String {
+    nonisolated static func hash(_ string: String) -> String {
         guard let data = string.data(using: .utf8) else {
             return ""
         }

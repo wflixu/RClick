@@ -10,8 +10,6 @@ import SwiftUI
 struct ActionSettingsTabView: View {
     @EnvironmentObject var appState: AppState
 
-    let messager = Messager.shared
-
     var body: some View {
         Form {
             Section {
@@ -32,7 +30,7 @@ struct ActionSettingsTabView: View {
                                 .labelsHidden()
                                 .onChange(of: item.enabled) {
                                     appState.toggleActionItem()
-                                    messager.sendRunningNotification()
+                                    notifyHostStillRunning()
                                 }
                         } label: {
                             HStack(spacing: 8) {
@@ -45,7 +43,7 @@ struct ActionSettingsTabView: View {
                     }
                     .onMove { source, destination in
                         appState.moveActions(from: source, to: destination)
-                        messager.sendRunningNotification()
+                        notifyHostStillRunning()
                     }
                 }
                 .frame(minHeight: 180)

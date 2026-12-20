@@ -9,7 +9,8 @@ import Foundation
 import SwiftUI
 
 struct AboutSettingsTabView: View {
-    @EnvironmentObject var updateManager: UpdateManager
+    @EnvironmentObject private var updateController: UpdateController
+    @EnvironmentObject private var aboutProject: AboutProjectModel
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -20,7 +21,7 @@ struct AboutSettingsTabView: View {
         }
         .formStyle(.grouped)
         // 带缓存，缓存新鲜时这里只是读一下 UserDefaults，不会真的发请求
-        .task { await updateManager.loadStarCount() }
+        .task { await aboutProject.loadStarCount() }
     }
 
     // MARK: - 版本与更新
@@ -42,97 +43,26 @@ struct AboutSettingsTabView: View {
                 }
             }
 
-            // 更新状态行：左边是带状态色的名称，右边是状态说明 + 操作按钮。
             LabeledContent {
-                HStack(spacing: 8) {
-                    if let detail = updateStatus.detail {
-                        Text(detail)
-                            .foregroundStyle(.secondary)
-                    }
-                    if updateManager.isChecking {
-                        ProgressView().controlSize(.small)
-                    }
-                    Button(updateStatus.actionTitle) {
-                        switch updateStatus.action {
-                        case .check:
-                            Task { await updateManager.checkForUpdates(force: true) }
-                        case .details:
-                            // 只开弹窗看上次的结果，不重新发起检查
-                            updateManager.showUpdateDetails()
-                        }
-                    }
-                    .disabled(updateManager.isChecking)
+                Button(AppLocalization.localized("Check for Updates")) {
+                    updateController.checkForUpdates()
+                }
+                .disabled(!updateController.canCheckForUpdates)
+            } label: {
+                Label(AppLocalization.localized("Check for Updates"), systemImage: "arrow.triangle.2.circlepath")
+            }
+
+            LabeledContent {
+                Button(AppLocalization.localized("Download Manually")) {
+                    openURL(URL(string: "https://github.com/wflixu/RClick/releases")!)
                 }
             } label: {
-                Label(updateStatus.title, systemImage: updateStatus.icon)
-                    .foregroundStyle(updateStatus.color)
+                Label(AppLocalization.localized("Download Manually"), systemImage: "arrow.down.circle")
             }
         } footer: {
             Text(appLocalized: "RClick is a right-click menu extension that allows you to add applications for opening folders and includes some common actions.")
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-
-    /// 更新区一行的全部推导集中在这里，视图只读结果，不在 body 里散落一串 if。
-    ///
-    /// 判定顺序和更新弹窗保持一致：检查中 → 有新版本 → 出错 → 已是最新 → 未检查。
-    private struct UpdateStatus {
-        enum Action { case check, details }
-
-        let title: String
-        let icon: String
-        let color: Color
-        var detail: String? = nil
-        let actionTitle: String
-        let action: Action
-    }
-
-    private var updateStatus: UpdateStatus {
-        if updateManager.isChecking {
-            return UpdateStatus(
-                title: AppLocalization.localized("Checking for updates..."),
-                icon: "arrow.triangle.2.circlepath",
-                color: .secondary,
-                actionTitle: AppLocalization.localized("Check for Updates"),
-                action: .check
-            )
-        }
-        if let release = updateManager.availableUpdate {
-            return UpdateStatus(
-                title: AppLocalization.localized("New Version Available"),
-                icon: "arrow.down.circle.fill",
-                color: .blue,
-                detail: String(format: AppLocalization.localized("Version %@"), release.version),
-                actionTitle: AppLocalization.localized("View Details…"),
-                action: .details
-            )
-        }
-        if updateManager.updateError != nil {
-            // 只给短句，具体原因留在弹窗里，免得长句把这一行挤变形
-            return UpdateStatus(
-                title: AppLocalization.localized("Failed to Check for Updates"),
-                icon: "exclamationmark.triangle.fill",
-                color: .yellow,
-                actionTitle: AppLocalization.localized("Check for Updates"),
-                action: .check
-            )
-        }
-        if updateManager.isUpToDate {
-            return UpdateStatus(
-                title: AppLocalization.localized("Up to Date"),
-                icon: "checkmark.circle.fill",
-                color: .green,
-                actionTitle: AppLocalization.localized("Check for Updates"),
-                action: .check
-            )
-        }
-        return UpdateStatus(
-            title: AppLocalization.localized("Not checked yet"),
-            icon: "arrow.triangle.2.circlepath",
-            color: .secondary,
-            actionTitle: AppLocalization.localized("Check for Updates"),
-            action: .check
-        )
     }
 
     // MARK: - 项目与反馈
@@ -146,13 +76,13 @@ struct AboutSettingsTabView: View {
         Section {
             LabeledContent {
                 HStack(spacing: 8) {
-                    if let stars = updateManager.starCount {
+                    if let stars = aboutProject.starCount {
                         // 用系统的紧凑数字格式，中文会自动变成「1.2万」而不是「1.2K」
                         Text(stars.formatted(.number.notation(.compactName)))
                             .foregroundStyle(.secondary)
                     }
                     Button(AppLocalization.localized("Add a Star")) {
-                        updateManager.openRepositoryPage()
+                        aboutProject.openRepositoryPage()
                     }
                 }
             } label: {
@@ -168,7 +98,7 @@ struct AboutSettingsTabView: View {
 
             LabeledContent {
                 Button(AppLocalization.localized("Open Issues")) {
-                    updateManager.openIssuesPage()
+                    aboutProject.openIssuesPage()
                 }
             } label: {
                 Label(AppLocalization.localized("Feedback & Issues"), systemImage: "exclamationmark.bubble")
@@ -252,5 +182,6 @@ struct AboutSettingsTabView: View {
 
 #Preview {
     AboutSettingsTabView()
-        .environmentObject(UpdateManager(owner: "wflixu", repo: "RClick", currentVersion: "1.0.0"))
+        .environmentObject(UpdateController())
+        .environmentObject(AboutProjectModel())
 }

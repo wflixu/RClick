@@ -19,8 +19,6 @@ struct NewFileSettingsTabView: View {
     @State private var editingFile: NewFile?
     @State private var fileToDelete: NewFile?
 
-    let messager = Messager.shared
-
     var body: some View {
         Form {
             Section {
@@ -73,7 +71,7 @@ struct NewFileSettingsTabView: View {
                                     .labelsHidden()
                                     .onChange(of: item.enabled) {
                                         appState.toggleActionItem()
-                                        messager.sendRunningNotification()
+                                        notifyHostStillRunning()
                                     }
                             }
                         } label: {
@@ -104,7 +102,7 @@ struct NewFileSettingsTabView: View {
                     }
                     .onMove { source, destination in
                         appState.moveNewFiles(from: source, to: destination)
-                        messager.sendRunningNotification()
+                        notifyHostStillRunning()
                     }
                 }
                 .frame(minHeight: 180)
@@ -124,7 +122,7 @@ struct NewFileSettingsTabView: View {
         ) { file in
             Button(AppLocalization.localized("Delete"), role: .destructive) {
                 appState.deleteNewFile(id: file.id)
-                messager.sendRunningNotification()
+                notifyHostStillRunning()
             }
             Button(AppLocalization.localized("Cancel"), role: .cancel) {
                 fileToDelete = nil

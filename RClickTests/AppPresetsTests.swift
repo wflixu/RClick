@@ -32,9 +32,11 @@ struct AppPresetsTests {
         #expect(AppPresets.resolveOpenTargets(appPath: nil, explicit: true, targetPaths: targets).map(\.url) == [root, root, missing])
         #expect(AppPresets.resolveOpenTargets(appPath: nil, explicit: nil, targetPaths: targets).map(\.url) == [file, root, missing])
         #expect(AppPresets.resolveOpenTargets(appPath: nil, explicit: true, targetPaths: []).isEmpty)
-        let encodedFile = file.path.replacingOccurrences(of: " ", with: "%20")
-        let resolved = AppPresets.resolveOpenTargets(appPath: nil, explicit: true, targetPaths: [encodedFile])
-        #expect(resolved.first?.path == file.path)
+        // 文件名里带百分号的真实路径不能被再次解码成另一个文件。
+        let percentFile = root.appendingPathComponent("report%202026.txt")
+        try Data().write(to: percentFile)
+        let resolved = AppPresets.resolveOpenTargets(appPath: nil, explicit: true, targetPaths: [percentFile.path])
+        #expect(resolved.first?.path == percentFile.path)
         #expect(resolved.first?.url == root)
     }
 

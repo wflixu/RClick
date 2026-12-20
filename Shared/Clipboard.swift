@@ -8,10 +8,10 @@ enum Clipboard {
     /// first item 的字符串；如果每个 item 都带文本，部分应用会把内容重复粘贴。
     nonisolated static func copyPaths(_ paths: [String], to pasteboard: NSPasteboard = .general) {
         guard !paths.isEmpty else { return }
-        let decoded = paths.map { $0.removingPercentEncoding ?? $0 }
-        let text = decoded.joined(separator: "\n")
+        // 调用方传进来的是 URL.path / Finder 给出的文件系统路径，已是原始路径。
+        let text = paths.joined(separator: "\n")
 
-        let items = decoded.enumerated().map { index, path -> NSPasteboardItem in
+        let items = paths.enumerated().map { index, path -> NSPasteboardItem in
             let item = NSPasteboardItem()
             item.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
             if index == 0 {
@@ -28,7 +28,7 @@ enum Clipboard {
     /// 粘到 Finder 的行为变成复制文件，与「复制文件名」的语义不符。
     nonisolated static func copyFileNames(_ paths: [String], to pasteboard: NSPasteboard = .general) {
         let names = paths
-            .map { URL(fileURLWithPath: $0.removingPercentEncoding ?? $0).lastPathComponent }
+            .map { URL(fileURLWithPath: $0).lastPathComponent }
             .filter { !$0.isEmpty }
         guard !names.isEmpty else { return }
 

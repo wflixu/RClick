@@ -30,8 +30,6 @@ struct GeneralSettingsTabView: View {
     @State private var wrongFold = false
     @State private var showAlert = false
 
-    let messager = Messager.shared
-
     var body: some View {
         Form {
             // MARK: - 第一组：主要控制
@@ -75,7 +73,7 @@ struct GeneralSettingsTabView: View {
                         Text(finderSyncStatus.description)
                             .foregroundColor(.secondary)
                         Button(AppLocalization.localized("Settings…")) {
-                            openFinderExtensionSettings()
+                            PermissionChecker.openFinderExtensionSettings()
                         }
                     }
                 } label: {
@@ -233,12 +231,6 @@ struct GeneralSettingsTabView: View {
     }
 
     // MARK: - 权限设置打开
-
-    private func openFinderExtensionSettings() {
-        // macOS 13+ 的系统设置：Finder 扩展开关在"通用 → 登录项与扩展"面板里
-        // （扩展区域底部）。旧锚点 com.apple.AppleFileProvider 在新版设置里无效。
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
-    }
 
     private func openAccessibilitySettings() {
         PermissionChecker.openAccessibilitySettings()

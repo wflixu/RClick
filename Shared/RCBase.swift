@@ -54,35 +54,9 @@ extension OpenWithApp {
         self.init(appURL: url)
     }
 
-    static var vscode: OpenWithApp? {
-        // 尝试多个 VS Code 变体的 bundle identifier
-        let identifiers = [
-            "com.microsoft.VSCode",
-            "com.microsoft.VSCodeInsiders",
-        ]
-        if let id = identifiers.first(where: { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }),
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            return OpenWithApp(appURL: url)
-        }
-        // 回退：搜索常见路径
-        let commonPaths = [
-            "/Applications/Visual Studio Code.app",
-            "/Applications/Visual Studio Code - Insiders.app",
-            NSHomeDirectory() + "/Applications/Visual Studio Code.app",
-        ]
-        for path in commonPaths {
-            if FileManager.default.fileExists(atPath: path) {
-                return OpenWithApp(appURL: URL(fileURLWithPath: path))
-            }
-        }
-        return nil
-    }
     static let terminal = OpenWithApp(bundleIdentifier: "com.apple.Terminal")
     static var defaultApps: [OpenWithApp] {
-        [
-            .terminal,
-            vscode,
-        ].compactMap { $0 }
+        [.terminal].compactMap { $0 }
     }
 }
 
@@ -216,8 +190,14 @@ extension RCAction {
     static let hideFileDir = RCAction(id: "hide", name: "Hide", enabled: false, idx: 3, icon: "eye.slash")
     static let unhideFileDir = RCAction(id: "unhide", name: "Unhide", enabled: false, idx: 4, icon: "eye")
     static let airdrop = RCAction(id: "airdrop", name: "AirDrop", enabled: false, idx: 5, icon: "paperplane")
+    static let zipCompress = RCAction(id: "zip-compress", name: "Compress to ZIP", enabled: true, idx: 6, icon: "doc.zipper")
+    static let zipExtractHere = RCAction(id: "zip-extract-here", name: "Extract Here", enabled: true, idx: 7, icon: "archivebox")
+    static let zipExtractTo = RCAction(id: "zip-extract-to", name: "Extract to Folder…", enabled: true, idx: 8, icon: "folder")
 
-    static let all: [RCAction] = [.copyPath, .copyFileName, .deleteDirect, .airdrop, .hideFileDir, .unhideFileDir]
+    static let all: [RCAction] = [
+        .copyPath, .copyFileName, .deleteDirect, .airdrop, .hideFileDir, .unhideFileDir,
+        .zipCompress, .zipExtractHere, .zipExtractTo,
+    ]
 }
 
 // New File Type
@@ -406,6 +386,9 @@ extension RCAction {
         case "hide": return AppLocalization.localized("Hide")
         case "unhide": return AppLocalization.localized("Unhide")
         case "airdrop": return AppLocalization.localized("AirDrop")
+        case "zip-compress": return AppLocalization.localized("Compress to ZIP")
+        case "zip-extract-here": return AppLocalization.localized("Extract Here")
+        case "zip-extract-to": return AppLocalization.localized("Extract to Folder…")
         default: return name
         }
     }

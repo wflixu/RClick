@@ -15,11 +15,12 @@ Enhance your macOS Finder context menu with custom actions. Built with Swift 6.2
 
 ## 🚀 Features
 
-- [x] **Open with External App** — Open files or directories with any installed application, with support for custom arguments and environment variables. Ships with presets for popular editors, terminals and IDEs, per-app visibility for the toolbar and context menus, and none/simple/original icon styles.
+- [x] **Open with External App** — Open files or directories with any installed application. Ships with presets for popular editors, terminals and IDEs, per-app visibility for the toolbar and context menus, and none/simple/original icon styles.
 - [x] **Copy Path / File Name** — Copy the full paths or just the file names of all selected items to the clipboard, one per line.
 - [x] **Delete Direct** — Delete files or folders directly, bypassing Trash. RClick asks for confirmation first; hold **Option** while choosing the action to skip it.
 - [x] **Hide / Unhide** — Toggle file visibility in Finder.
 - [x] **AirDrop** — Share files instantly via AirDrop.
+- [x] **ZIP Actions** — Compress a single folder to a `.zip` in the same directory, or extract a single `.zip` next to it or into a folder you choose. Existing files and folders are never overwritten; conflicts get a numeric suffix.
 - [x] **Create New Files** — Generate new files from templates directly in Finder. Supports `.txt`, `.json`, `.md`, `.docx`, `.pptx`, `.xlsx`, as well as Apple iWork formats: `.pages`, `.key`, `.numbers`.
 - [x] **Quick Access Folders** — Pin frequently used directories to the right-click menu.
 - [x] **Terminal-aware Opening** — Terminal presets hand the containing folder to the app by default, with an automatic/on/off override per app.
@@ -43,7 +44,7 @@ RClick uses a dual-process architecture:
 | **Main App** (`RClick/`) | SwiftUI menu bar app — manages settings, state, and file operations |
 | **FinderSync Extension** (`FinderSyncExt/`) | Injected into Finder — renders custom context menu items |
 
-Communication between the two processes uses `DistributedNotificationCenter`. Settings are persisted via SwiftData with a shared App Group container.
+Communication between the two processes uses `DistributedNotificationCenter` with HMAC-SHA256-signed payloads. The signing key is generated per install and stored in the shared App Group container. Settings are persisted via SwiftData with the same shared App Group container.
 
 ## 📸 Screenshots
 

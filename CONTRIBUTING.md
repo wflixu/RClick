@@ -50,7 +50,13 @@ open RClick.xcodeproj
 xcodebuild -project RClick.xcodeproj -scheme RClick -destination 'platform=macOS'
 ```
 
-> **Note:** The FinderSync Extension requires code signing. When building for development, Xcode will automatically use your development team. You may need to adjust the signing settings in **Signing & Capabilities**.
+#### Signing a local Debug build
+
+To run RClick and its FinderSync extension with your own Apple Developer team, copy `Config/Signing.local.xcconfig.example` to `Config/Signing.local.xcconfig`. Set your Team ID, a unique app bundle ID, and an App Group for both targets. The FinderSync bundle ID uses the app bundle ID followed by `.FinderSyncExt`.
+
+Add your Apple account in Xcode and use automatic signing. For a `group.` identifier, the app and extension both need provisioning profiles authorizing that group. macOS also supports a `TEAM_ID.group-name` identifier for apps signed by that team. See [Apple's macOS App Group guide](https://developer.apple.com/documentation/xcode/accessing-app-group-containers).
+
+Run the `RClick` scheme with Debug, then enable the development copy of its Finder extension in System Settings and try a Finder context-menu action. The local file is ignored by Git and loaded only for Debug. A build with a separate app identity keeps its own settings and does not check the public release feed.
 
 ### Project Structure
 
@@ -157,21 +163,45 @@ refactor(ipc): simplify messaging layer with async/await
 These are **hard constraints** from the project constitution:
 
 1. **Swift 6.2 syntax only** — no older Swift patterns.
-2. **SwiftUI for all UI** — no AppKit UI components.
+2. **SwiftUI for RClick's own UI** — no AppKit UI components. Updates use Sparkle's standard interface.
 3. **AppKit limited to system integration** — `NSWorkspace`, `NSPasteboard`, file operations, etc.
 4. **Target macOS 15 Sequoia and above only** — no backward compatibility hacks.
 
 **Dual-Process Communication:**
 - Main app and FinderSync Extension communicate via `DistributedNotificationCenter`.
-- Message protocol is defined in `RClick/Shared/Messager.swift`.
+- Message protocol is defined in `Shared/Messager.swift`.
 - Always handle `isHostAppOpen` state — don't block if the main app isn't running.
+
+## Updates
+
+RClick uses Sparkle 2.10.1 and publishes updates through GitHub Releases. The feed is `https://github.com/wflixu/RClick/releases/latest/download/appcast.xml`.
+
+The first Sparkle release can still be installed from the existing `RClick-v<version>.app.zip` or by hand. Later GitHub updates go through Sparkle's standard interface. RClick does not draw its own download or install window.
+
+Before the first signed feed, generate the key once and do not commit the private key:
+
+```bash
+generate_keys --account cn.wflixu.RClick
+generate_keys --account cn.wflixu.RClick -p
+generate_keys --account cn.wflixu.RClick -x private-key.txt
+```
+
+Write the public key into `RClick/Info.plist` as `SUPublicEDKey`, then store the text of `private-key.txt` in the Actions secret `SPARKLE_PRIVATE_KEY` and delete the file. The release workflow stops if that secret or the public key is still missing.
+
+A tag build uploads a draft, then publishes it as a prerelease without making it Latest. After the upgrade is accepted, promote that same release:
+
+```bash
+gh release edit "$TAG" --repo wflixu/RClick --prerelease=false --latest
+```
+
+`$TAG` is the tag that was already accepted. The feed does not need another signature.
 
 ## Testing
 
 Before submitting a PR, please verify:
 
 ```bash
-# Build the main app
+# Build the GitHub app
 xcodebuild -project RClick.xcodeproj -scheme RClick -destination 'platform=macOS'
 
 # Build the extension

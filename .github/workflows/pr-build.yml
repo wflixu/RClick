@@ -33,6 +33,7 @@ jobs:
             -scheme RClick \
             -configuration Debug \
             -destination "generic/platform=macOS" \
+            -derivedDataPath build/github \
             ARCHS=arm64 \
             MACOSX_DEPLOYMENT_TARGET=15.6 \
             CODE_SIGNING_ALLOWED=NO \
@@ -55,3 +56,19 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             2>&1 | tee test-output.log
+
+      - name: Check Sparkle bundle
+        run: |
+          set -euo pipefail
+
+          GITHUB_APP="build/github/Build/Products/Debug/RClick.app"
+          test -d "$GITHUB_APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+          test -d "$GITHUB_APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
+          test -x "$GITHUB_APP/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"
+          test -d "$GITHUB_APP/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"
+          otool -L "$GITHUB_APP/Contents/MacOS/RClick.debug.dylib" | grep -F "Sparkle.framework"
+          /usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$GITHUB_APP/Contents/Info.plist" | grep -F "appcast.xml"
+          for service in spks spki; do
+            grep -F "cn.wflixu.RClick-$service" RClick/RClick.entitlements
+            grep -F "\$(PRODUCT_BUNDLE_IDENTIFIER)-$service" RClick/RClickDebug.entitlements
+          done

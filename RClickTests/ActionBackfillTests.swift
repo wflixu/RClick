@@ -39,8 +39,9 @@ struct ActionBackfillTests {
         let actions = try fetchActions(context)
         #expect(actions.map(\.id) == [
             "copy-path", "copy-file-name", "delete-direct", "hide", "unhide", "airdrop",
+            "zip-compress", "zip-extract-here", "zip-extract-to",
         ])
-        #expect(actions.map(\.sortOrder) == Array(0..<6))
+        #expect(actions.map(\.sortOrder) == Array(0..<9))
     }
 
     @Test func upgradeInsertsMissingActionWithoutDisturbingExistingOrder() async throws {
@@ -58,8 +59,9 @@ struct ActionBackfillTests {
         let actions = try fetchActions(context)
         #expect(actions.map(\.id) == [
             "copy-path", "copy-file-name", "delete-direct", "hide", "unhide", "airdrop",
+            "zip-compress", "zip-extract-here", "zip-extract-to",
         ])
-        #expect(actions.map(\.sortOrder) == Array(0..<6))
+        #expect(actions.map(\.sortOrder) == Array(0..<9))
     }
 
     @Test func builtInActionIconsFollowTheCurrentDefaults() async throws {
@@ -81,6 +83,6 @@ struct ActionBackfillTests {
         await SharedDataManager.initializeDefaultData(context: context)
 
         let count = try context.fetchCount(FetchDescriptor<ActionEntity>())
-        #expect(count == 6)
+        #expect(count == 9)
     }
 }
